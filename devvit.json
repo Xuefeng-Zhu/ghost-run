@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "<% name %>",
+  "name": "ghost-run",
   "post": {
     "entrypoints": {
       "default": {
@@ -15,8 +15,8 @@
   "menu": {
     "items": [
       {
-        "label": "[<% name %>] New Post",
-        "description": "Create a new <% name %> post.",
+        "label": "[ghost-run] New Post",
+        "description": "Create a new ghost-run post.",
         "location": "subreddit",
         "endpoint": "/internal/on/menu/new-post"
       }
