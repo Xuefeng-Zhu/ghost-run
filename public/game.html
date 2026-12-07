@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    >
+    <meta name="theme-color" content="#110e1c">
+    <meta
+      name="description"
+      content="One maze a day. Race the ghosts of the runners who came before you."
+    >
+    <title>Ghost Run</title>
+    <link rel="stylesheet" href="./style.css">
+    <script type="module" src="./game.js"></script>
+  </head>
+  <body>
+    <main class="game" id="game" data-screen="loading" aria-label="Ghost Run">
+      <header class="masthead">
+        <div class="brand">
+          <i class="ghost-icon" aria-hidden="true"></i
+          ><span id="masthead-name">Daily maze</span>
+        </div>
+        <time id="date"></time>
+        <button
+          class="icon-button sound"
+          id="sound"
+          type="button"
+          aria-label="Mute sound"
+          aria-pressed="false"
+        >
+          <i class="speaker" aria-hidden="true"></i
+          ><i class="sound-wave" aria-hidden="true"></i>
+        </button>
+      </header>
+
+      <div class="intro" id="intro" hidden>
+        <h1 tabindex="-1" id="title">Ghost<span> Run</span></h1>
+        <p>
+          Race today’s ghosts to the
+          <i class="diamond" aria-hidden="true"></i>
+          exit.
+        </p>
+      </div>
+
+      <div class="map-meta" id="map-meta" hidden>
+        <span
+          ><strong id="map-name"></strong
+          ><span class="map-size" id="map-size"></span></span
+        >
+        <span class="streak" id="home-streak"></span>
+      </div>
+
+      <div class="race-hud" id="race-hud" hidden>
+        <div>
+          <span class="overline" id="run-mode">Ranked run</span>
+          <span class="timer" id="timer">0.00<span>s</span></span>
+        </div>
+        <div class="race-field">
+          <span class="overline" id="race-field-label">Ghost field</span>
+          <strong id="race-field"></strong>
+        </div>
+        <button
+          class="icon-button leave"
+          id="leave"
+          type="button"
+          aria-label="Leave run"
+        >
+          ×
+        </button>
+        <span class="sr-only" id="race-status" role="status"></span>
+      </div>
+
+      <div class="board-slot" id="board-slot" hidden>
+        <div class="board-frame" id="board-frame">
+          <canvas
+            id="maze"
+            role="img"
+            tabindex="-1"
+            aria-label="Maze. Guide the lime runner from the top left to the diamond at the bottom right."
+          ></canvas>
+          <div class="start-hint" id="start-hint" aria-hidden="true"></div>
+          <div class="cue" id="cue" hidden aria-hidden="true">
+            <span id="cue-text"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="home-controls" id="home-controls" hidden>
+        <section class="lobby" aria-label="Today’s ghost field">
+          <div class="lobby-heading">
+            <strong id="lobby-total"></strong>
+            <div class="lobby-meta">
+              <span id="lobby-best"></span>
+              <details class="run-log" id="run-log" hidden>
+                <summary>Run log</summary>
+                <ol id="run-log-entries"></ol>
+              </details>
+            </div>
+          </div>
+          <ul class="ghost-list" id="lobby-ghosts"></ul>
+          <p class="empty-field" id="empty-field" hidden></p>
+        </section>
+        <div class="action-row">
+          <button class="button primary" id="ranked" type="button">
+            <span id="ranked-label">Run ranked</span
+            ><span class="button-icon" aria-hidden="true">↗</span>
+          </button>
+          <button class="button secondary" id="practice" type="button">
+            Practice
+          </button>
+        </div>
+        <p class="ranked-note" id="ranked-note"></p>
+        <a class="next-maze-link" id="lobby-next" href="/" hidden
+          >Open today’s maze</a
+        >
+      </div>
+
+      <div class="race-controls" id="race-controls" hidden>
+        <fieldset class="dpad">
+          <legend class="sr-only">Directional pad</legend>
+          <button
+            class="direction north"
+            data-direction="0"
+            type="button"
+            aria-label="Move up"
+          >
+            <span></span>
+          </button>
+          <button
+            class="direction west"
+            data-direction="3"
+            type="button"
+            aria-label="Move left"
+          >
+            <span></span>
+          </button>
+          <button
+            class="direction south"
+            data-direction="2"
+            type="button"
+            aria-label="Move down"
+          >
+            <span></span>
+          </button>
+          <button
+            class="direction east"
+            data-direction="1"
+            type="button"
+            aria-label="Move right"
+          >
+            <span></span>
+          </button>
+        </fieldset>
+        <div class="control-hint">
+          <div class="pass-slot">
+            <span class="pass" id="pass" role="status" hidden></span>
+          </div>
+          <span class="steer-hint"
+            ><i class="lime-dot" aria-hidden="true"></i
+            ><span id="steer-hint">Swipe to move</span></span
+          >
+          <p>Glide to the next junction.</p>
+        </div>
+      </div>
+
+      <section
+        class="result-area"
+        id="result-area"
+        aria-labelledby="result-title"
+        hidden
+      >
+        <div class="ticket">
+          <div class="ticket-top">
+            <div class="ticket-heading">
+              <h2 id="result-title" tabindex="-1">Maze cleared</h2>
+              <span class="result-mode" id="result-mode"></span>
+            </div>
+            <div class="finish-time" id="finish-time"></div>
+            <p class="best-note" id="best-note"></p>
+            <button
+              class="replay"
+              id="replay"
+              type="button"
+              aria-label="Play finish replay"
+              hidden
+            >
+              <canvas id="finish-replay" aria-hidden="true"></canvas>
+              <span><i aria-hidden="true"></i> Replay</span>
+            </button>
+          </div>
+          <dl class="result-stats">
+            <div>
+              <dt id="rank-label">Community rank</dt>
+              <dd id="result-rank"></dd>
+            </div>
+            <div>
+              <dt>Daily streak</dt>
+              <dd id="result-streak"></dd>
+            </div>
+          </dl>
+          <div class="result-ghosts">
+            <div>
+              <strong id="ghost-count"></strong
+              ><span
+                class="ghost-meter"
+                id="ghost-meter"
+                aria-hidden="true"
+              ></span>
+            </div>
+            <ul
+              class="ghost-list"
+              id="beaten-names"
+              aria-label="Ghosts beaten"
+            ></ul>
+          </div>
+          <div class="next-day">
+            <span
+              ><a id="next-maze" href="/" hidden>Today’s maze</a
+              ><span id="next-maze-label"
+                >Next maze <small>Midnight UTC</small></span
+              ></span
+            >
+            <time id="countdown" title="Time until next maze"></time>
+          </div>
+          <div class="result-actions">
+            <button class="button primary" id="share" type="button">
+              <span id="share-label">Post to comments</span
+              ><span id="share-icon" class="button-icon" aria-hidden="true"
+                >↗</span
+              >
+            </button>
+            <textarea
+              id="manual-share"
+              aria-label="Result text to copy"
+              rows="3"
+              readonly
+              hidden
+            ></textarea>
+            <p class="share-status" id="share-status" role="status"></p>
+          </div>
+        </div>
+        <div class="result-bottom">
+          <button class="button secondary" id="again" type="button">
+            Practice again
+          </button>
+          <button class="button secondary" id="home" type="button">
+            Daily maze
+          </button>
+        </div>
+      </section>
+
+      <p class="notice" id="notice" role="status" hidden></p>
+      <button class="button secondary" id="retry" type="button" hidden>
+        Try again
+      </button>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,62 @@
+{
+  "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
+  "name": "ghost-run-today",
+  "post": {
+    "entrypoints": {
+      "default": {
+        "entry": "splash.html",
+        "height": "regular",
+        "styles": {
+          "backgroundColor": "#110e1cff",
+          "backgroundColorDark": "#110e1cff"
+        }
+      },
+      "game": {
+        "entry": "game.html",
+        "styles": {
+          "backgroundColor": "#110e1cff",
+          "backgroundColorDark": "#110e1cff"
+        }
+      }
+    }
+  },
+  "server": {},
+  "menu": {
+    "items": [
+      {
+        "label": "Open today’s Ghost Run",
+        "description": "Create today’s maze or open its existing post.",
+        "location": "subreddit",
+        "endpoint": "/internal/on/menu/new-post",
+        "forUserType": "moderator"
+      }
+    ]
+  },
+  "triggers": {
+    "onAppInstall": "/internal/on/app/install"
+  },
+  "scripts": {
+    "dev": "npm run watch"
+  },
+  "permissions": {
+    "redis": true,
+    "reddit": {
+      "enable": true,
+      "scope": "user",
+      "asUser": [
+        "SUBMIT_COMMENT"
+      ]
+    }
+  },
+  "scheduler": {
+    "tasks": {
+      "daily-post": {
+        "endpoint": "/internal/scheduler/daily-post",
+        "cron": "0 0 * * *"
+      }
+    }
+  },
+  "dev": {
+    "subreddit": "ghost_run_today_dev"
+  }
+}

@@ -1,0 +1,108 @@
+import type {Maze} from './maze.ts'
+
+export const Endpoint = {
+  Preview: '/api/preview',
+  Today: '/api/today',
+  Start: '/api/runs/start',
+  Finish: '/api/runs/finish',
+  Leave: '/api/runs/leave',
+  Share: '/api/runs/share',
+  Next: '/api/next',
+  OnAppInstall: '/internal/on/app/install',
+  OnMenuNewPost: '/internal/on/menu/new-post',
+  OnDailyPost: '/internal/scheduler/daily-post',
+} as const
+
+export const DAY_MS = 86_400_000
+export const FIRST_RUN_MESSAGE =
+  'Set the first time today — your ghost will haunt everyone else.'
+export const utcDate = (now = Date.now()) =>
+  new Date(now).toISOString().slice(0, 10)
+
+export type Player = {id: string; name: string}
+export type Mode = 'ranked' | 'practice'
+export type RankedStatus =
+  | 'available'
+  | 'spent'
+  | 'finished'
+  | 'closed'
+  | 'guest'
+
+export type GhostLabel = {
+  name: string
+  personal?: boolean
+  self?: boolean
+  fieldIndex?: number
+}
+export type Ghost = GhostLabel & {timeMs: number; log: string}
+export type Community = {total: number; ghosts: Ghost[]}
+export type RunResult = {
+  attemptId: string
+  date: string
+  mode: Mode
+  timeMs: number
+  personalBest: boolean
+  rank: number
+  total: number
+  streak: number
+  beaten: GhostLabel[]
+  raced: number
+}
+export type Today = {
+  date: string
+  maze: Maze
+  user: Player | null
+  community: Community
+  streak: number
+  rankedStatus: RankedStatus
+  rankedResult: RunResult | null
+  rankedReplay: string | null
+}
+export type Preview = {
+  date: string
+  name: string
+  size: number
+  version: number
+  total: number
+  bestTimeMs: number | null
+}
+export type StartedRun = {attemptId: string; opponents: Ghost[]}
+export type RunRef = {attemptId: string; mode: Mode}
+export type FinishInput = RunRef & {log: string}
+export type ShareResponse = {status: 'posted' | 'copy'}
+export type NextPost = {url: string | null}
+
+export function timeText(ms: number) {
+  return (Math.floor(ms / 10) / 100).toFixed(2)
+}
+
+export function ghostResultLine(result: RunResult) {
+  return result.raced
+    ? `${result.beaten.length} of ${result.raced} ghosts beaten`
+    : 'Solo run'
+}
+
+export function resultShareText(result: RunResult) {
+  const title = `Ghost Run · ${result.date}`
+  const pace = result.mode === 'ranked' ? 'Rank' : 'Practice pace'
+  const time = `${timeText(result.timeMs)}s`
+  const score = result.rank
+    ? `${time} · ${pace} #${result.rank}/${result.total}`
+    : `${time} · Maze tour`
+  const streak = `${result.streak}-day streak`
+  const ghosts =
+    '👻'.repeat(result.beaten.length) +
+    '▫️'.repeat(result.raced - result.beaten.length)
+  const field = ghostResultLine(result)
+  const richField = `${ghosts ? `${ghosts} ` : ''}${field}`
+  return {
+    rich: [
+      `◆ ${title}`,
+      `⏱️ ${score}`,
+      result.rank ? `${richField} · ✦ ${streak}` : richField,
+    ].join('\n'),
+    plain: [title, score, result.rank ? `${field} · ${streak}` : field].join(
+      '\n',
+    ),
+  }
+}
