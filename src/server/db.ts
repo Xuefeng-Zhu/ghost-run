@@ -66,7 +66,7 @@ async function getRankedRun(postId: T3, userId: string) {
   return parse<Session>(await redis.get(playedKey(postId, userId)))
 }
 
-function canPracticeDaily(date: string, run: Session | null) {
+function canShowDailyMaze(date: string, run: Session | null) {
   return date < utcDate() || Boolean(run?.result)
 }
 
@@ -84,7 +84,7 @@ export async function getPreview(
   const maze = generateMaze(
     date,
     version,
-    userId && !canPracticeDaily(date, run) ? 'preview' : undefined,
+    userId && !canShowDailyMaze(date, run) ? 'preview' : undefined,
   )
   return {
     date,
@@ -179,7 +179,7 @@ export async function getToday(
   return {
     ...daily,
     user,
-    maze: canPracticeDaily(date, run) ? generateMaze(date, version) : null,
+    maze: canShowDailyMaze(date, run) ? generateMaze(date, version) : null,
     community: {
       total: community.total,
       ghosts: community.ghosts.map(({log: _log, ...ghost}) => ghost),
@@ -196,9 +196,7 @@ export async function beginRun(
   if (mode === 'ranked' && date !== utcDate()) {
     throw new RunError(409, 'Ranked runs are closed for this maze.')
   }
-  const training =
-    mode === 'practice' &&
-    !canPracticeDaily(date, await getRankedRun(postId, player.id))
+  const training = mode === 'practice' && date >= utcDate()
   const opponents = training
     ? []
     : (await getCommunity(postId, player.id)).ghosts

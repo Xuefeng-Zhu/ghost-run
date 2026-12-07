@@ -305,7 +305,11 @@ function present(
   ranked.parentElement?.classList.toggle('practice-only', ranked.hidden)
   practice.classList.toggle('primary', ranked.hidden)
   practice.classList.toggle('secondary', !ranked.hidden)
-  practice.textContent = guest ? 'Tour maze' : 'Practice'
+  practice.textContent = guest
+    ? 'Tour maze'
+    : data.date < utcDate()
+      ? 'Practice'
+      : 'Practice · New maze'
   const note = element('ranked-note')
   if (isSpent) {
     const clock = document.createElement('time')
@@ -760,6 +764,7 @@ function showResult(
   const isRanked = result.mode === 'ranked'
   const guest = !today.user
   const training = result.training === true
+  const nextPracticeIsTraining = today.date >= utcDate()
   const ghostLine = ghostResultLine(result)
   shownResult = result
   setScreen('result')
@@ -808,9 +813,11 @@ function showResult(
 
   again.textContent = guest
     ? 'Tour again'
-    : isRanked
-      ? 'Practice'
-      : 'Practice again'
+    : nextPracticeIsTraining
+      ? 'New training maze'
+      : isRanked
+        ? 'Practice'
+        : 'Practice again'
   home.textContent =
     !isRanked && today.rankedResult ? 'Ranked result' : 'Daily maze'
   shareFallback = guest

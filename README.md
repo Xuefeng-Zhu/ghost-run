@@ -7,7 +7,7 @@ Race a new maze each UTC day against the ghosts of previous runners. The five fa
 The inline Reddit post shows a maze preview, the runner count, and the fastest time. **Race the ghosts** opens the game. The weekday progression starts at 9×9 on Monday and reaches 21×21 on Sunday.
 
 - Swipe, use the arrow keys, or tap the directional pad. Each move glides through bends until the next junction, dead end, or exit. You can queue one turn during a glide.
-- Starting a ranked run reveals today’s maze at the countdown and uses that day’s attempt, even if you leave. Signed-in players practice solo on a training maze until they record a ranked finish. They can then replay the daily maze in Practice. Archived mazes remain playable, and logged-out players can tour the daily maze and view the run log. **Log in to build** opens Reddit’s sign-in prompt.
+- Starting a ranked run reveals today’s maze at the countdown and uses that day’s attempt, even if you leave. On today’s post, every practice attempt starts on a fresh random solo training maze, even after a ranked finish. On archived posts, Practice runs on that post’s daily maze. Logged-out players can tour the daily maze and view the run log. **Log in to build** opens Reddit’s sign-in prompt.
 - The finish card shows your time, placement, streak, ghosts beaten, and a replay of the finish. **Post to comments** shares a spoiler-free score from your Reddit account. If Reddit declines the action, the game offers clipboard or selectable text.
 - The sound toggle and first-turn hint remember their state on the device. Reduced motion disables decorative motion, haptics, and automatic finish replay.
 
@@ -48,7 +48,7 @@ npm run test:unit
 npm run build
 ```
 
-`npm test` runs all four checks. The tests exercise maze layouts, replay validation, ranked claims and concurrent finishes, training and daily practice, streaks, publication, and comment fallback. Reddit and Redis calls in the route tests use local mocks.
+`npm test` runs all four checks. The tests exercise maze layouts, replay validation, ranked claims and concurrent finishes, training and archived practice, streaks, publication, and comment fallback. Reddit and Redis calls in the route tests use local mocks.
 
 With a Reddit developer account and a test subreddit you moderate, authenticate and run either playtest command. Replace `your_test_sub` with the subreddit name.
 
