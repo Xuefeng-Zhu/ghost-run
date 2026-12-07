@@ -2,3 +2,5 @@
 /dist/
 /public/*.js*
 /.env
+codex-port.log
+DONE

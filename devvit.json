@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "ghost-run",
+  "name": "ghost-run-today",
   "post": {
     "entrypoints": {
       "default": {
