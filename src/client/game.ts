@@ -532,7 +532,7 @@ function playMove(race: Race, direction: number, at: number) {
     } catch {}
   }
   const {path, destination} = step
-  const end = at + moveDuration(path)
+  const end = at + moveDuration(race.maze, path)
   race.steps.push({at, direction})
   race.segments.push({at, end, path})
   race.index = destination

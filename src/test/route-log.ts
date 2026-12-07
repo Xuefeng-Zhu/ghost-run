@@ -22,7 +22,7 @@ export function routeLog(maze: Maze, pause = 0) {
     assert.deepEqual(step.path, route.slice(index, index + step.path.length))
     timeMs += pause
     inputs.push({at: timeMs, direction})
-    timeMs += moveDuration(step.path)
+    timeMs += moveDuration(maze, step.path)
     index += step.path.length - 1
   }
   return {log: encodeLog(inputs), timeMs}

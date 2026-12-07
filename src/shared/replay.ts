@@ -13,8 +13,9 @@ export const COUNTDOWN_MS = COUNTDOWN.reduce<number>(
 export const MAX_LOG_LENGTH = 50_000
 export const MAX_TIME_MS = 60 * 60 * 1000
 
-export function moveDuration(path: number[]) {
-  return Math.min(520, (path.length - 1) * 66)
+export function moveDuration(maze: Maze, path: Path) {
+  const duration = (path.length - 1) * 66
+  return maze.version === undefined ? Math.min(520, duration) : duration
 }
 
 // Preserve replay timing while easing into and out of each glide.
@@ -70,7 +71,7 @@ export function replayRun(maze: Maze, log: unknown) {
     const step = traceMove(maze, index, packed % 4)
     if (!step) throw new Error('A replay move hits a wall.')
     const {path, destination} = step
-    timeMs = at + moveDuration(path)
+    timeMs = at + moveDuration(maze, path)
     index = destination
     return {at, end: timeMs, path}
   })

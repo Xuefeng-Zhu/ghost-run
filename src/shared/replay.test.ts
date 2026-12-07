@@ -72,13 +72,19 @@ test('new daily mazes are deterministic trees with decisions and nearby dead end
     )
     const {log, timeMs} = routeLog(maze, 120)
     const replay = replayRun(maze, log)
+    const route = solveMaze(maze)
     assert.equal(replay.timeMs, timeMs)
+    assert.equal(
+      replay.timeMs,
+      (route.length - 1) * 66 + replay.segments.length * 120,
+      date,
+    )
     assert.ok(replay.segments.length >= Math.floor((2 * maze.size) / 3), date)
 
-    const route = new Set(solveMaze(maze))
+    const routeCells = new Set(route)
     const forks = replay.segments.slice(1).filter(({path: [junction]}) =>
       exits(maze, junction).some(direction => {
-        if (route.has(move(maze, junction, direction))) return false
+        if (routeCells.has(move(maze, junction, direction))) return false
         const branch = traceMove(maze, junction, direction)
         assert.ok(branch)
         const steps = branch.path.length - 1
@@ -91,6 +97,29 @@ test('new daily mazes are deterministic trees with decisions and nearby dead end
     )
     assert.ok(forks.length >= Math.floor((maze.size - 1) / 4), date)
   }
+})
+
+test('an archived two-input replay keeps its original capped timing', () => {
+  const maze = generateMaze('2026-12-07')
+  const {segments, timeMs} = replayRun(maze, '2.1lu')
+  assert.deepEqual(
+    segments.map(({at, end}) => end - at),
+    [520, 520],
+  )
+  assert.equal(timeMs, 1040)
+})
+
+test('new replays charge the full cost of a long detour in both directions', () => {
+  const maze = generateMaze('2026-12-14')
+  const {timeMs: best} = routeLog(maze)
+  // This log takes a ten-cell dead end from the first junction and returns.
+  const {segments, timeMs} = replayRun(maze, '1.3vf.21f.21d.m0.21e.m2.td.te')
+  assert.equal(timeMs, best + 2 * 10 * 66)
+  for (const {at, end, path} of segments)
+    assert.equal(end - at, (path.length - 1) * 66)
+
+  // The first glide exceeds the old cap, so a second input at 520 ms overlaps.
+  assert.throws(() => replayRun(maze, '1.1lv'), /Invalid move timing/)
 })
 
 test('replay rejects walls, overlapping glides, incomplete runs, trailing moves and timeouts', () => {

@@ -13,8 +13,8 @@ import {
   type StartedRun,
   type Today,
 } from '../shared/api.ts'
-import {generateMaze} from '../shared/maze.ts'
-import {COUNTDOWN_MS} from '../shared/replay.ts'
+import {generateMaze, solveMaze} from '../shared/maze.ts'
+import {COUNTDOWN_MS, replayRun} from '../shared/replay.ts'
 import {routeLog} from '../test/route-log.ts'
 import {puzzleKey} from './db.ts'
 import {onReq} from './server.ts'
@@ -377,6 +377,34 @@ test('ranked claim is exclusive, replay time is authoritative, and a finish can 
     (await json<Preview>(request(Endpoint.Preview))).bestTimeMs,
     timeMs,
   )
+})
+
+test('new ranked runs and their ghosts use the full per-cell timing', async () => {
+  const newDate = '2026-12-08'
+  mock.timers.setTime(Date.parse(newDate))
+  write(puzzleKey(postId), JSON.stringify({date: newDate, version: 2}))
+  const maze = generateMaze(newDate)
+  const {log} = routeLog(maze)
+  const expected = (solveMaze(maze).length - 1) * 66
+  const {attemptId} = await start('ranked')
+
+  mock.timers.tick(COUNTDOWN_MS + expected - 1)
+  const early = await request(Endpoint.Finish, {
+    payload: {attemptId, mode: 'ranked', log},
+  })
+  assert.equal(early.status, 422)
+  assert.deepEqual(await early.json(), {
+    error: 'The replay is longer than the elapsed run.',
+  })
+  mock.timers.tick(1)
+  assert.equal((await finish(attemptId, 'ranked', log)).timeMs, expected)
+
+  const {opponents} = await start('practice', {user: 'bob'})
+  assert.equal(opponents.length, 1)
+  const [ghost] = opponents
+  assert.ok(ghost)
+  assert.equal(ghost.timeMs, expected)
+  assert.equal(replayRun(maze, ghost.log).timeMs, expected)
 })
 
 test('concurrent ranked finishes keep stable ranks, with tied times sharing a place', async () => {
