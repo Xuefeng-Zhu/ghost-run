@@ -3,29 +3,40 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Splash</title>
-    <link rel="modulepreload" href="splash.js">
-    <style>
-    body {
-      margin: 0;
-      width: 100dvw;
-      height: 100dvh;
-      overflow: hidden;
-      display: grid;
-      place-items: center;
-    }
-    main {
-      display: grid;
-      gap: 1rem;
-      justify-items: center;
-    }
-    </style>
+    <meta name="theme-color" content="#110e1c">
+    <title>Ghost Run</title>
+    <link rel="stylesheet" href="./style.css">
+    <link rel="stylesheet" href="./splash.css">
+    <script type="module" src="./splash.js"></script>
   </head>
-  <body>
-    <main>
-      <img src="/snoo.png" width="201" height="200" alt="Snoo">
-      <button id="start-btn" type="button">Start</button>
+  <body class="splash-page">
+    <main class="splash" aria-labelledby="splash-title">
+      <div class="splash-board" aria-hidden="true">
+        <canvas id="splash-maze"></canvas>
+      </div>
+      <div class="splash-content">
+        <div class="splash-date">
+          <i class="ghost-icon" aria-hidden="true"></i
+          ><time id="splash-date"></time>
+        </div>
+        <h1 id="splash-title">Ghost<span> Run</span></h1>
+        <p id="splash-maze-label" class="splash-maze-label">Daily maze</p>
+        <dl class="splash-stats" aria-live="polite">
+          <div>
+            <dt>Runners</dt>
+            <dd id="splash-runners">—</dd>
+          </div>
+          <div>
+            <dt>Best time</dt>
+            <dd id="splash-best">—</dd>
+          </div>
+        </dl>
+        <button class="button primary" id="start-btn" type="button">
+          <span>Race the ghosts</span
+          ><span class="button-icon" aria-hidden="true">↗</span>
+        </button>
+        <p class="splash-note" id="splash-note" role="status"></p>
+      </div>
     </main>
-    <script src="splash.js" type="module"></script>
   </body>
 </html>

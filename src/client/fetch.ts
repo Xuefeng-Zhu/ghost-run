@@ -1,58 +1,41 @@
 import {
   Endpoint,
-  type GetCounterRsp,
-  type IncCounterReq,
-  type IncCounterRsp,
+  type FinishInput,
+  type Mode,
+  type NextPost,
+  type Preview,
+  type RunRef,
+  type RunResult,
+  type ShareResponse,
+  type StartedRun,
+  type Today,
 } from '../shared/api.ts'
 
-export async function fetchGetCounter(): Promise<GetCounterRsp | undefined> {
-  let rsp
-  try {
-    rsp = await fetch(Endpoint.GetCounter, {
-      headers: {Accept: 'application/json'},
-    })
-  } catch (err) {
-    const msg = `HTTP error: ${err instanceof Error ? err.message : err}`
-    console.error(msg)
-    return
+async function request<T>(endpoint: string, body?: object): Promise<T> {
+  const response = await fetch(
+    endpoint,
+    body
+      ? {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(body),
+        }
+      : undefined,
+  )
+  const payload = await response.json().catch(() => null)
+  if (!response.ok || !payload) {
+    throw new Error(payload?.error ?? 'Ghost Run is temporarily unavailable.')
   }
-
-  if (!rsp.ok) {
-    const text = await rsp.text().catch(() => '')
-    const err = `HTTP status ${rsp.status}: ${rsp.statusText}; ${text}`
-    console.error(err)
-    return
-  }
-
-  return (await rsp.json()) as GetCounterRsp
+  return payload
 }
 
-export async function fetchIncCounter(
-  amount: number,
-): Promise<IncCounterRsp | undefined> {
-  const req: IncCounterReq = {amount}
-  let rsp
-  try {
-    rsp = await fetch(Endpoint.IncCounter, {
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-      method: 'POST',
-      body: JSON.stringify(req),
-    })
-  } catch (err) {
-    const msg = `HTTP error: ${err instanceof Error ? err.message : err}`
-    console.error(msg)
-    return
-  }
-
-  if (!rsp.ok) {
-    const text = await rsp.text().catch(() => '')
-    const err = `HTTP status ${rsp.status}: ${rsp.statusText}; ${text}`
-    console.error(err)
-    return
-  }
-
-  return (await rsp.json()) as IncCounterRsp
-}
+export const getPreview = () => request<Preview>(Endpoint.Preview)
+export const getToday = () => request<Today>(Endpoint.Today)
+export const getNextPost = () => request<NextPost>(Endpoint.Next)
+export const beginRun = (mode: Mode) =>
+  request<StartedRun>(Endpoint.Start, {mode})
+export const submitResult = (input: FinishInput) =>
+  request<RunResult>(Endpoint.Finish, input)
+export const abandonRun = (input: RunRef) => request(Endpoint.Leave, input)
+export const postResult = (input: RunRef) =>
+  request<ShareResponse>(Endpoint.Share, input)

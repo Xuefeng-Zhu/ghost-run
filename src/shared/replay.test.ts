@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {test} from 'node:test'
+import {routeLog} from '../test/route-log.ts'
+import {DAY_MS, utcDate} from './api.ts'
+import {exits, generateMaze, isDate, move} from './maze.ts'
+import {MAX_LOG_LENGTH, MAX_TIME_MS, replayRun, traceMove} from './replay.ts'
+
+test('maze version 1 matches the POC and keeps its UTC weekday sizes', () => {
+  assert.equal(isDate('2024-02-29'), true)
+  assert.equal(isDate('2026-02-29'), false)
+  assert.throws(() => generateMaze('bad'), /Invalid puzzle date/)
+  assert.throws(() => generateMaze('2026-12-07', 0), /Unknown maze version/)
+
+  const weeklyHashes: string[] = [
+    'b2bd1e81f1e56e4a416645a924a9ce82c3426810e7d46dc6beae9ce8db12aff6',
+    '01577d9f35a79af83eb918174f5ee2d7f80bc18a24ea13da7332bac05a8743ff',
+    '6c66770895421b17ed1dce6b36ae19c9710aa83cb0fe759f860829f3bc21b869',
+    '38c7e707a5bc53201232d2b6356e9f81e05dc3e86871658867c54ba23435d0db',
+    '76dd53b59639a46c77d37393315fd62a0c9e4716b1615680222fba32af85853e',
+    'fb753108272a76ee66361d4824cfe6973126726a091f31f5b8df689be0518eb5',
+    'abf64a83fc8bb79e66dcf81470762964e78daeaa6ca4ee67f006e3034e33759a',
+  ]
+  const monday = Date.parse('2026-12-07')
+  for (let index = 0; index < 84; index++) {
+    const date = utcDate(monday + index * DAY_MS)
+    const maze = generateMaze(date)
+    assert.equal(maze.size, 9 + 2 * (index % 7))
+    assert.deepEqual(maze, generateMaze(date))
+    const expected = weeklyHashes[index]
+    if (expected) {
+      const hash = createHash('sha256')
+        .update(JSON.stringify(maze.passages))
+        .digest('hex')
+      assert.equal(hash, expected, date)
+    }
+
+    const connected = new Set([maze.start])
+    for (const cell of connected) {
+      for (const direction of exits(maze, cell)) {
+        const next = move(maze, cell, direction)
+        assert.equal(move(maze, next, (direction + 2) % 4), cell)
+        connected.add(next)
+      }
+    }
+    assert.equal(connected.size, maze.size ** 2)
+    assert.equal(
+      [...connected].reduce((sum, cell) => sum + exits(maze, cell).length, 0),
+      2 * (connected.size - 1),
+    )
+    const {log, timeMs} = routeLog(maze, 120)
+    assert.equal(replayRun(maze, log).timeMs, timeMs)
+  }
+})
+
+test('replay rejects walls, overlapping glides, incomplete runs, trailing moves and timeouts', () => {
+  const maze = generateMaze('2026-12-07')
+  const {log} = routeLog(maze)
+  const [first = ''] = log.split('.')
+  assert.equal(traceMove(maze, maze.start, 0), null)
+  assert.throws(() => replayRun(maze, '0'), /hits a wall/)
+  assert.throws(() => replayRun(maze, `${first}.0`), /Invalid move timing/)
+  assert.throws(() => replayRun(maze, first), /does not reach the exit/)
+  assert.throws(() => replayRun(maze, `${log}.0`), /Invalid move timing/)
+  const lateMove = (MAX_TIME_MS * 4 + Number.parseInt(first, 36)).toString(36)
+  assert.throws(() => replayRun(maze, lateMove), /timed out/)
+  assert.throws(
+    () => replayRun(maze, 'x'.repeat(MAX_LOG_LENGTH + 1)),
+    /Invalid route log/,
+  )
+  assert.throws(() => replayRun(maze, '1..2'), /Invalid route log/)
+})

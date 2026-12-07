@@ -1,93 +1,590 @@
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import type {AddressInfo, Server} from 'node:net'
-import {after, before, beforeEach, test} from 'node:test'
-import {type Context, redis, runWithContext} from '@devvit/web/server'
+import type {AddressInfo} from 'node:net'
+import {after, afterEach, before, beforeEach, mock, test} from 'node:test'
+import {type Context, reddit, redis, runWithContext} from '@devvit/web/server'
+import type {T2, T3} from '@devvit/web/shared'
 import {
+  DAY_MS,
   Endpoint,
-  type ErrorRsp,
-  type GetCounterRsp,
-  type IncCounterReq,
-  type IncCounterRsp,
+  type Mode,
+  type Preview,
+  type RunResult,
+  type StartedRun,
+  type Today,
 } from '../shared/api.ts'
+import {generateMaze, MAZE_VERSION} from '../shared/maze.ts'
+import {COUNTDOWN_MS} from '../shared/replay.ts'
+import {routeLog} from '../test/route-log.ts'
+import {puzzleKey} from './db.ts'
 import {onReq} from './server.ts'
 
-let server: Server
-let serverURL: string
-const redisValues = new Map<string, number>()
-const redisGet = redis.get.bind(redis)
-const redisIncrBy = redis.incrBy.bind(redis)
+type Posting = Parameters<typeof reddit.submitCustomPost>[0]
+type Comment = Parameters<typeof reddit.submitComment>[0]
+type Member = Parameters<typeof redis.zAdd>[1]
+type RangeOptions = Parameters<typeof redis.zRange>[3]
+type SetOptions = Parameters<typeof redis.set>[2]
+
+const date = '2026-12-07'
+const postId = 't3_maze'
+const olderPost = 't3_archive'
+const ids = {alice: 't2_alice', bob: 't2_bob'} as const
+const values = new Map<string, {value: string; expires?: number}>()
+const sets = new Map<string, Map<string, number>>()
+const versions = new Map<string, number>()
+const comments: Comment[] = []
+const published: ReturnType<typeof publishedPost>[] = []
+let commentMode: 'user' | 'denied' | 'app'
+let deletedComments = 0
+let abandonAfterPost = false
+let conflicts = 0
+let synchronizeCommits = false
+let releaseCommit: (() => void) | undefined
+let origin: string
+
+function read(key: string) {
+  const entry = values.get(key)
+  return entry && (entry.expires === undefined || Date.now() < entry.expires)
+    ? entry.value
+    : undefined
+}
+
+function touch(key: string) {
+  versions.set(key, (versions.get(key) ?? 0) + 1)
+}
+
+function write(key: string, value: string, options?: SetOptions) {
+  if (options?.nx && read(key) !== undefined) return ''
+  values.set(key, {value, expires: options?.expiration?.getTime()})
+  touch(key)
+  return 'OK'
+}
+
+function remove(key: string) {
+  const found = values.delete(key)
+  if (found) touch(key)
+  return Number(found)
+}
+
+function add(key: string, members: Member[]) {
+  const set = sets.get(key) ?? new Map<string, number>()
+  for (const {member, score} of members) set.set(member, score)
+  sets.set(key, set)
+  touch(key)
+  return members.length
+}
+
+function sorted(key: string) {
+  return Array.from(sets.get(key) ?? [], ([member, score]) => ({
+    member,
+    score,
+  })).sort((a, b) => a.score - b.score || a.member.localeCompare(b.member))
+}
+
+function publishedPost(options: Posting) {
+  const id: T3 = `t3_created${published.length + 1}`
+  return {
+    ...options,
+    id,
+    authorName: 'ghost-run',
+    url: `https://www.reddit.com/r/maze/comments/${id.slice(3)}/`,
+    getPostData: async () => options.postData,
+  }
+}
+
+const server = createServer(async (req, rsp) => {
+  const user = req.headers['x-test-user']
+  const userId: T2 | undefined =
+    user === 'guest'
+      ? undefined
+      : user === 'bob'
+        ? ids.bob
+        : user === 'carol'
+          ? 't2_carol'
+          : ids.alice
+  const selectedPost = req.headers['x-test-post']
+  assert.ok(typeof selectedPost === 'string' && selectedPost.startsWith('t3_'))
+  const context: Context = {
+    appName: 'ghost-run',
+    appSlug: 'ghost-run',
+    appVersion: '0.0.0',
+    subredditId: 't5_maze',
+    subredditName: 'maze',
+    postId: `t3_${selectedPost.slice(3)}`,
+    userId,
+    username:
+      user === 'guest'
+        ? undefined
+        : user === 'bob'
+          ? 'Bob'
+          : user === 'carol'
+            ? 'Carol'
+            : 'Alice',
+    commentId: undefined,
+    postData: undefined,
+    loid: undefined,
+    snoovatar: undefined,
+    metadata: {},
+  }
+  await runWithContext(context, () => onReq(req, rsp))
+})
 
 before(async () => {
-  redis.get = async key => `${redisValues.get(key) ?? 0}`
-  redis.incrBy = async (key, amount) => {
-    const value = (redisValues.get(key) ?? 0) + amount
-    redisValues.set(key, value)
-    return value
-  }
-
-  server = createServer(async (req, rsp) => {
-    await runWithContext(
-      {
-        appName: '<% name %>',
-        postId: 't3_123',
-        userId: 't2_123',
-        username: 'username',
-      } as unknown as Context,
-      () => onReq(req, rsp),
-    )
+  mock.method(redis, 'get', async (key: string) => read(key))
+  mock.method(
+    redis,
+    'set',
+    async (key: string, value: string, options?: SetOptions) =>
+      write(key, value, options),
+  )
+  mock.method(redis, 'mGet', async (keys: string[]) =>
+    keys.map(key => read(key) ?? null),
+  )
+  mock.method(redis, 'mSet', async (entries: Record<string, string>) => {
+    for (const [key, value] of Object.entries(entries)) write(key, value)
   })
-  await new Promise<void>(resolve => {
-    server.listen(0, '127.0.0.1', () => resolve())
+  mock.method(redis, 'del', async (key: string) => remove(key))
+  mock.method(redis, 'zCard', async (key: string) => sets.get(key)?.size ?? 0)
+  mock.method(redis, 'zScore', async (key: string, member: string) =>
+    sets.get(key)?.get(member),
+  )
+  mock.method(redis, 'zRank', async (key: string, member: string) =>
+    sorted(key).findIndex(row => row.member === member),
+  )
+  mock.method(
+    redis,
+    'zRange',
+    async (key: string, start: number, end: number, options?: RangeOptions) => {
+      const rows = sorted(key)
+      if (options?.by !== 'score') return rows.slice(start, end + 1)
+      const matched = rows.filter(row => row.score >= start && row.score <= end)
+      const offset = options.limit?.offset ?? 0
+      return matched.slice(
+        offset,
+        offset + (options.limit?.count ?? matched.length),
+      )
+    },
+  )
+  mock.method(redis, 'watch', async (...keys: string[]) => {
+    const watched = keys.map(key => versions.get(key))
+    const queued: (() => string | number)[] = []
+    return {
+      async multi() {},
+      async mSet(entries: Record<string, string>) {
+        queued.push(() => {
+          for (const [key, value] of Object.entries(entries)) write(key, value)
+          return 'OK'
+        })
+      },
+      async set(key: string, value: string, options?: SetOptions) {
+        queued.push(() => write(key, value, options))
+      },
+      async zAdd(key: string, ...members: Member[]) {
+        queued.push(() => add(key, members))
+      },
+      async del(key: string) {
+        queued.push(() => remove(key))
+      },
+      async exec() {
+        if (synchronizeCommits) {
+          if (releaseCommit) {
+            synchronizeCommits = false
+            releaseCommit()
+          } else {
+            await new Promise<void>(resolve => {
+              releaseCommit = resolve
+            })
+          }
+        }
+        if (keys.some((key, i) => versions.get(key) !== watched[i])) {
+          conflicts++
+          return [null]
+        }
+        return queued.map(command => command())
+      },
+      async unwatch() {},
+      async discard() {},
+    }
   })
-  const info = server.address() as AddressInfo
-  serverURL = `http://127.0.0.1:${info.port}`
+  mock.method(reddit, 'submitCustomPost', async (options: Posting) => {
+    const post = publishedPost(options)
+    published.push(post)
+    if (abandonAfterPost) {
+      abandonAfterPost = false
+      throw new Error('Lost acknowledgment')
+    }
+    return post
+  })
+  mock.method(reddit, 'getNewPosts', () => ({all: async () => published}))
+  mock.method(reddit, 'submitComment', async (options: Comment) => {
+    if (commentMode === 'denied') throw new Error('Consent denied')
+    comments.push(options)
+    return {
+      authorId: commentMode === 'app' ? 't2_ghostrun' : ids.alice,
+      delete: async () => {
+        deletedComments++
+      },
+    }
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
 
 after(async () => {
-  redis.get = redisGet
-  redis.incrBy = redisIncrBy
-  if (!server.listening) return
-  await new Promise<void>((resolve, reject) => {
-    server.close(err => (err ? reject(err) : resolve()))
-  })
+  mock.restoreAll()
+  await new Promise<void>((resolve, reject) =>
+    server.close(error => (error ? reject(error) : resolve())),
+  )
 })
 
-beforeEach(() => redisValues.clear())
-
-test('get counter', async () => {
-  const rsp = await fetch(`${serverURL}/${Endpoint.GetCounter}`)
-  assert.equal(rsp.status, 200)
-  assert.equal(rsp.headers.get('Content-Type'), 'application/json')
-  assert.deepEqual<GetCounterRsp>(await rsp.json(), {count: 0})
+beforeEach(() => {
+  mock.timers.enable({apis: ['Date'], now: Date.parse(date)})
+  values.clear()
+  versions.clear()
+  sets.clear()
+  published.length = comments.length = conflicts = deletedComments = 0
+  abandonAfterPost = false
+  synchronizeCommits = false
+  releaseCommit = undefined
+  commentMode = 'user'
+  write(puzzleKey(postId), JSON.stringify({date, version: MAZE_VERSION}))
+  write(
+    puzzleKey(olderPost),
+    JSON.stringify({date: '2026-12-06', version: MAZE_VERSION}),
+  )
 })
 
-test('inc', async () => {
-  const req: IncCounterReq = {amount: 1}
-  const rsp = await fetch(`${serverURL}/${Endpoint.IncCounter}`, {
-    body: JSON.stringify(req),
-    headers: {'Content-Type': 'application/json'},
-    method: 'POST',
+afterEach(() => mock.timers.reset())
+
+type Options = {
+  user?: 'alice' | 'bob' | 'carol' | 'guest'
+  post?: T3
+  payload?: object
+}
+const request = (
+  path: string,
+  {user = 'alice', post = postId, payload}: Options = {},
+) =>
+  fetch(origin + path, {
+    method: payload ? 'POST' : 'GET',
+    headers: {
+      'x-test-user': user,
+      'x-test-post': post,
+      'Content-Type': 'application/json',
+    },
+    body: payload && JSON.stringify(payload),
   })
-  assert.equal(rsp.status, 200)
-  assert.equal(rsp.headers.get('Content-Type'), 'application/json')
-  assert.deepEqual<IncCounterRsp>(await rsp.json(), {count: 1})
+
+async function json<T>(response: Response | Promise<Response>): Promise<T> {
+  const rsp = await response
+  const data = await rsp.json()
+  assert.equal(rsp.status, 200, JSON.stringify(data))
+  return data
+}
+
+async function start(mode: Mode, options?: Options) {
+  return json<StartedRun>(
+    request(Endpoint.Start, {...options, payload: {mode, userId: ids.bob}}),
+  )
+}
+
+async function finish(
+  attemptId: string,
+  mode: Mode,
+  log: string,
+  options?: Options,
+) {
+  return json<RunResult>(
+    request(Endpoint.Finish, {
+      ...options,
+      payload: {attemptId, mode, log, timeMs: 1},
+    }),
+  )
+}
+
+test('empty posts expose the real maze, and guests cannot write runs', async () => {
+  const preview = await json<Preview>(
+    request(Endpoint.Preview, {user: 'guest'}),
+  )
+  assert.deepEqual(preview, {
+    date,
+    name: 'Backstreets',
+    size: 9,
+    version: 1,
+    total: 0,
+    bestTimeMs: null,
+  })
+  const guest = await json<Today>(request(Endpoint.Today, {user: 'guest'}))
+  assert.equal(guest.user, null)
+  assert.equal(guest.rankedStatus, 'guest')
+  assert.deepEqual(guest.community, {total: 0, ghosts: []})
+  assert.equal(
+    (await request(Endpoint.Start, {user: 'guest', payload: {mode: 'ranked'}}))
+      .status,
+    401,
+  )
+  assert.equal(
+    (await request(Endpoint.Preview, {post: 't3_unknown'})).status,
+    404,
+  )
+  assert.equal((await request(Endpoint.Start)).status, 404)
+  assert.equal(
+    (
+      await request(Endpoint.Start, {
+        post: olderPost,
+        payload: {mode: 'ranked'},
+      })
+    ).status,
+    409,
+  )
 })
 
-test('wrong method', async () => {
-  const rsp = await fetch(`${serverURL}/${Endpoint.IncCounter}`)
-  assert.equal(rsp.status, 404)
-  assert.deepEqual<ErrorRsp>(await rsp.json(), {
-    error: 'not found',
-    status: 404,
-  })
+test('ranked claim is exclusive, replay time is authoritative, and a finish can be retried', async () => {
+  const claims = await Promise.all([
+    request(Endpoint.Start, {payload: {mode: 'ranked'}}),
+    request(Endpoint.Start, {payload: {mode: 'ranked'}}),
+  ])
+  const accepted = claims.find(response => response.ok)
+  assert.ok(accepted)
+  assert.deepEqual(claims.map(response => response.status).sort(), [200, 409])
+  const {attemptId, opponents} = await json<StartedRun>(accepted)
+  assert.deepEqual(opponents, [])
+  const {log, timeMs} = routeLog(generateMaze(date), 35)
+  const ranked = {attemptId, mode: 'ranked', log}
+  assert.equal((await request(Endpoint.Finish, {payload: ranked})).status, 422)
+  mock.timers.tick(COUNTDOWN_MS + timeMs)
+  assert.equal(
+    (await request(Endpoint.Finish, {payload: {...ranked, log: '0'}})).status,
+    422,
+  )
+  assert.equal(
+    (await request(Endpoint.Finish, {user: 'bob', payload: ranked})).status,
+    409,
+  )
+  const result = await finish(attemptId, 'ranked', log)
+  assert.equal(result.timeMs, timeMs)
+  assert.equal(result.streak, 1)
+  assert.equal(result.rank, 1)
+  assert.equal(result.total, 1)
+  assert.deepEqual(await finish(attemptId, 'ranked', '0'), result)
+  const today = await json<Today>(request(Endpoint.Today))
+  assert.equal(today.user?.name, 'Alice')
+  assert.equal(today.rankedStatus, 'finished')
+  assert.deepEqual(today.rankedResult, result)
+  assert.equal(today.rankedReplay, log)
+  assert.deepEqual(
+    (await json<Today>(request(Endpoint.Today, {post: olderPost}))).community,
+    {total: 0, ghosts: []},
+  )
+  assert.equal(
+    (await json<Preview>(request(Endpoint.Preview))).bestTimeMs,
+    timeMs,
+  )
 })
 
-test('404', async () => {
-  const rsp = await fetch(serverURL)
-  assert.equal(rsp.status, 404)
-  assert.deepEqual<ErrorRsp>(await rsp.json(), {
-    error: 'not found',
-    status: 404,
+test('concurrent ranked finishes keep stable ranks, with tied times sharing a place', async () => {
+  const [alice, bob, carol] = await Promise.all([
+    start('ranked'),
+    start('ranked', {user: 'bob'}),
+    start('ranked', {user: 'carol'}),
+  ])
+  const maze = generateMaze(date)
+  const slower = routeLog(maze, 100)
+  const faster = routeLog(maze)
+  mock.timers.tick(COUNTDOWN_MS + slower.timeMs)
+  synchronizeCommits = true
+  const fastResults = await Promise.all([
+    finish(alice.attemptId, 'ranked', faster.log),
+    finish(bob.attemptId, 'ranked', faster.log, {user: 'bob'}),
+  ])
+  assert.deepEqual(
+    fastResults.map(result => result.rank),
+    [1, 1],
+  )
+  assert.deepEqual(fastResults.map(result => result.total).sort(), [1, 2])
+  assert.ok(conflicts > 0)
+  const result = await finish(carol.attemptId, 'ranked', slower.log, {
+    user: 'carol',
   })
+  assert.equal(result.rank, 3)
+  assert.equal(result.total, 3)
+})
+
+test('races take the five leading ranked ghosts plus the player’s best practice', async () => {
+  const maze = generateMaze(date)
+  for (let index = 1; index <= 6; index++) {
+    const id = `t2_existing${index}`
+    const {timeMs, log} = routeLog(maze, index * 100)
+    add(`runs:${postId}`, [{member: id, score: timeMs}])
+    write(
+      `replay:${postId}:${id}`,
+      JSON.stringify({name: `Runner${index}`, timeMs, log}),
+    )
+  }
+  const first = await start('practice')
+  assert.equal(first.opponents.length, 5)
+  const practice = routeLog(maze, 15)
+  mock.timers.tick(COUNTDOWN_MS + practice.timeMs)
+  const result = await finish(first.attemptId, 'practice', practice.log)
+  assert.equal(result.raced, 5)
+  assert.equal(result.beaten.length, 5)
+  assert.equal(result.rank, 1)
+  assert.equal(result.personalBest, true)
+  const second = await start('practice')
+  assert.deepEqual(
+    second.opponents.map(ghost => ghost.name),
+    ['Runner1', 'Runner2', 'Runner3', 'Runner4', 'Runner5', 'Alice'],
+  )
+  assert.equal(
+    second.opponents.find(ghost => ghost.personal)?.log,
+    practice.log,
+  )
+  assert.equal((await json<Preview>(request(Endpoint.Preview))).total, 6)
+  const slower = routeLog(maze, 500)
+  mock.timers.tick(COUNTDOWN_MS + slower.timeMs)
+  await finish(second.attemptId, 'practice', slower.log)
+  const ranked = await start('ranked')
+  assert.equal(
+    ranked.opponents.find(ghost => ghost.personal)?.log,
+    practice.log,
+  )
+  const ref = {attemptId: ranked.attemptId, mode: 'ranked'}
+  await json(request(Endpoint.Leave, {payload: ref}))
+  assert.equal(
+    (await request(Endpoint.Finish, {payload: {...ref, log: practice.log}}))
+      .status,
+    409,
+  )
+  assert.equal(
+    (await json<Today>(request(Endpoint.Today))).rankedStatus,
+    'spent',
+  )
+})
+
+test('streaks count previous UTC finishes and expire after a missed day', async () => {
+  const key = `streak:${ids.alice}`
+  const today = Date.parse(date) / DAY_MS
+  for (let offset = 1; offset <= 64; offset++) {
+    const day = today - offset
+    add(key, [
+      {member: new Date(day * DAY_MS).toISOString().slice(0, 10), score: day},
+    ])
+  }
+  assert.equal((await json<Today>(request(Endpoint.Today))).streak, 64)
+  const ranked = await start('ranked')
+  const {log, timeMs} = routeLog(generateMaze(date))
+  mock.timers.tick(COUNTDOWN_MS + timeMs)
+  assert.equal((await finish(ranked.attemptId, 'ranked', log)).streak, 65)
+
+  mock.timers.setTime(Date.parse(date) + 2 * DAY_MS)
+  write(
+    puzzleKey('t3_future'),
+    JSON.stringify({date: '2026-12-09', version: 1}),
+  )
+  assert.equal(
+    (await json<Today>(request(Endpoint.Today, {post: 't3_future'}))).streak,
+    0,
+  )
+})
+
+test('install, mod menu and midnight cron share publication and save each post date', async () => {
+  await json(request(Endpoint.OnAppInstall, {payload: {}}))
+  await json(request(Endpoint.OnDailyPost, {payload: {name: 'daily-post'}}))
+  const menu = await json<{navigateTo: string}>(
+    request(Endpoint.OnMenuNewPost, {payload: {}}),
+  )
+  assert.equal(published.length, 1)
+  const [first] = published
+  assert.ok(first)
+  assert.equal(menu.navigateTo, first.url)
+  assert.equal(first.entry, 'default')
+  assert.equal(first.runAs, 'APP')
+  assert.equal(first.title, 'Ghost Run #1 — Mon Dec 7, 9×9')
+  assert.deepEqual(first.postData, {ghostRunDate: date, mazeVersion: 1})
+  assert.equal(
+    (await json<Preview>(request(Endpoint.Preview, {post: first.id}))).date,
+    date,
+  )
+
+  mock.timers.tick(DAY_MS)
+  await Promise.all([
+    json(request(Endpoint.OnDailyPost, {payload: {name: 'daily-post'}})),
+    json(request(Endpoint.OnMenuNewPost, {payload: {}})),
+  ])
+  assert.equal(published.length, 2)
+  const second = published[1]
+  assert.ok(second)
+  assert.equal(second.title, 'Ghost Run #2 — Tue Dec 8, 11×11')
+  assert.deepEqual(await json(request(Endpoint.Next, {post: first.id})), {
+    url: second.url,
+  })
+  assert.equal(
+    (await json<Preview>(request(Endpoint.Preview, {post: first.id}))).date,
+    date,
+  )
+  assert.equal(
+    (await json<Preview>(request(Endpoint.Preview, {post: second.id}))).date,
+    '2026-12-08',
+  )
+})
+
+test('an ambiguous publication is reconciled before submitting another post', async t => {
+  t.mock.method(console, 'error', () => {})
+  abandonAfterPost = true
+  const first = await request(Endpoint.OnDailyPost, {payload: {}})
+  assert.equal(first.status, 500)
+  mock.timers.tick(46_000)
+  const menu = await json<{navigateTo: string}>(
+    request(Endpoint.OnMenuNewPost, {payload: {}}),
+  )
+  assert.equal(published.length, 1)
+  const [existing] = published
+  assert.ok(existing)
+  assert.equal(menu.navigateTo, existing.url)
+  assert.equal(
+    (await json<Preview>(request(Endpoint.Preview, {post: existing.id}))).date,
+    date,
+  )
+})
+
+test('share posts the verified spoiler-free result once and supports copy fallback', async t => {
+  t.mock.method(console, 'error', () => {})
+  const practice = await start('practice')
+  const {log, timeMs} = routeLog(generateMaze(date))
+  mock.timers.tick(COUNTDOWN_MS + timeMs)
+  await finish(practice.attemptId, 'practice', log)
+  const payload = {
+    mode: 'practice',
+    attemptId: practice.attemptId,
+    text: 'spoiler',
+    timeMs: 1,
+  }
+  assert.deepEqual(
+    await json(request(Endpoint.Share, {user: 'bob', payload})),
+    {status: 'copy'},
+  )
+  commentMode = 'denied'
+  assert.deepEqual(await json(request(Endpoint.Share, {payload})), {
+    status: 'copy',
+  })
+  commentMode = 'app'
+  assert.deepEqual(await json(request(Endpoint.Share, {payload})), {
+    status: 'copy',
+  })
+  assert.equal(deletedComments, 1)
+  commentMode = 'user'
+  assert.deepEqual(await json(request(Endpoint.Share, {payload})), {
+    status: 'posted',
+  })
+  assert.deepEqual(await json(request(Endpoint.Share, {payload})), {
+    status: 'posted',
+  })
+  assert.equal(comments.length, 2)
+  const comment = comments[1]
+  assert.ok(comment && 'text' in comment)
+  assert.equal(comment.runAs, 'USER')
+  assert.equal(comment.id, postId)
+  assert.match(comment.text, /Ghost Run · 2026-12-07/)
+  assert.match(comment.text, /Practice pace #1\/1/)
+  assert.ok(!comment.text.includes(log) && !comment.text.includes('spoiler'))
 })
