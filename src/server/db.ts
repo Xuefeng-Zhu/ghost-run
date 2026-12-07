@@ -18,7 +18,7 @@ import {
   type Today,
   utcDate,
 } from '../shared/api.ts'
-import {generateMaze, mazeDay} from '../shared/maze.ts'
+import {BRANCHING_MAZE_VERSION, generateMaze, mazeDay} from '../shared/maze.ts'
 import {COUNTDOWN_MS, MAX_TIME_MS, replayRun} from '../shared/replay.ts'
 
 export type Puzzle = {date: string; version: number}
@@ -27,6 +27,7 @@ type Session = {
   startedAt: number
   opponents: Standing[]
   training?: true // Older practice sessions used the daily maze.
+  trainingVersion?: number // Earlier training sessions used the post version.
   abandoned?: boolean
   result?: RunResult
 }
@@ -201,7 +202,9 @@ export async function beginRun(
     ? []
     : (await getCommunity(postId, player.id)).ghosts
   const attemptId = randomUUID()
-  const maze = generateMaze(date, version, training ? attemptId : undefined)
+  const maze = training
+    ? generateMaze(date, BRANCHING_MAZE_VERSION, attemptId)
+    : generateMaze(date, version)
   const startedAt = Date.now()
   if (mode === 'ranked' && date !== utcDate(startedAt)) {
     throw new RunError(409, 'Ranked runs are closed for this maze.')
@@ -210,7 +213,7 @@ export async function beginRun(
     id: attemptId,
     startedAt,
     opponents: opponents.map(({log: _log, ...ghost}) => ghost),
-    ...(training && {training: true}),
+    ...(training && {training: true, trainingVersion: maze.version}),
   }
   const claimed = await redis.set(
     sessionKey(postId, player.id, {mode, attemptId}),
@@ -274,7 +277,9 @@ export async function finishRun(
   const training = !ranked && initial.training === true
   let timeMs: number
   try {
-    const maze = generateMaze(date, version, training ? initial.id : undefined)
+    const maze = training
+      ? generateMaze(date, initial.trainingVersion ?? version, initial.id)
+      : generateMaze(date, version)
     timeMs = replayRun(maze, input.log).timeMs
   } catch (error) {
     throw new RunError(

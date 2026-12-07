@@ -1,4 +1,4 @@
-const BRANCHING_MAZE_VERSION = 2
+export const BRANCHING_MAZE_VERSION = 2
 
 export type Maze = {
   date: string
@@ -189,7 +189,7 @@ export function generateMaze(
   version: number = mazeVersionForDate(date),
   trainingAttempt?: string,
 ): Maze {
-  if (version !== 1 && version !== mazeVersionForDate(date))
+  if (version !== 1 && version !== BRANCHING_MAZE_VERSION)
     throw new Error('Unknown maze version.')
   const {name, size, target} = mazeDay(date)
   const seed =

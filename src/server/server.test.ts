@@ -13,7 +13,11 @@ import {
   type StartedRun,
   type Today,
 } from '../shared/api.ts'
-import {generateMaze, solveMaze} from '../shared/maze.ts'
+import {
+  BRANCHING_MAZE_VERSION,
+  generateMaze,
+  solveMaze,
+} from '../shared/maze.ts'
 import {COUNTDOWN_MS, replayRun} from '../shared/replay.ts'
 import {routeLog} from '../test/route-log.ts'
 import {puzzleKey} from './db.ts'
@@ -361,7 +365,11 @@ test('ranked claim is exclusive, replay time is authoritative, and a finish can 
     (await request(Endpoint.Finish, {payload: {...ranked, log: '0'}})).status,
     422,
   )
-  const trainingMaze = generateMaze(date, 1, 'training-fixture')
+  const trainingMaze = generateMaze(
+    date,
+    BRANCHING_MAZE_VERSION,
+    'training-fixture',
+  )
   assert.equal(
     (
       await request(Endpoint.Finish, {
@@ -474,7 +482,11 @@ test('signed-in practice uses a fresh solo training maze before ranked', async (
 
   const first = await start('practice')
   assert.equal(first.training, true)
-  assert.deepEqual(first.maze, generateMaze(date, 1, first.attemptId))
+  assert.equal(first.maze.version, BRANCHING_MAZE_VERSION)
+  assert.deepEqual(
+    first.maze,
+    generateMaze(date, BRANCHING_MAZE_VERSION, first.attemptId),
+  )
   assert.equal(first.maze.size, maze.size)
   assert.notDeepEqual(first.maze.passages, maze.passages)
   assert.deepEqual(first.opponents, [])
@@ -498,7 +510,10 @@ test('signed-in practice uses a fresh solo training maze before ranked', async (
   const second = await start('practice')
   assert.equal(second.training, true)
   assert.notEqual(second.attemptId, first.attemptId)
-  assert.deepEqual(second.maze, generateMaze(date, 1, second.attemptId))
+  assert.deepEqual(
+    second.maze,
+    generateMaze(date, BRANCHING_MAZE_VERSION, second.attemptId),
+  )
   assert.notDeepEqual(second.maze.passages, first.maze.passages)
   assert.deepEqual(second.opponents, [])
 })
@@ -531,7 +546,10 @@ test('signed-in practice keeps using fresh solo training mazes after a ranked fi
 
   const first = await start('practice')
   assert.equal(first.training, true)
-  assert.deepEqual(first.maze, generateMaze(date, 1, first.attemptId))
+  assert.deepEqual(
+    first.maze,
+    generateMaze(date, BRANCHING_MAZE_VERSION, first.attemptId),
+  )
   assert.notDeepEqual(first.maze.passages, maze.passages)
   assert.deepEqual(first.opponents, [])
   const practice = routeLog(first.maze)
@@ -546,7 +564,10 @@ test('signed-in practice keeps using fresh solo training mazes after a ranked fi
   const second = await start('practice')
   assert.equal(second.training, true)
   assert.notEqual(second.attemptId, first.attemptId)
-  assert.deepEqual(second.maze, generateMaze(date, 1, second.attemptId))
+  assert.deepEqual(
+    second.maze,
+    generateMaze(date, BRANCHING_MAZE_VERSION, second.attemptId),
+  )
   assert.notDeepEqual(second.maze.passages, first.maze.passages)
   assert.deepEqual(second.opponents, [])
   assert.deepEqual(
@@ -575,6 +596,24 @@ test('leaving ranked keeps practice on training mazes', async () => {
   assert.equal(lobby.rankedStatus, 'spent')
   assert.equal(lobby.maze, null)
   assert.equal((await start('practice')).training, true)
+})
+
+test('an existing training session without a stored version can still finish', async () => {
+  const attemptId = '00000000-0000-0000-0000-000000000000'
+  write(
+    `session:${postId}:${ids.alice}:${attemptId}`,
+    JSON.stringify({
+      id: attemptId,
+      startedAt: Date.now(),
+      opponents: [],
+      training: true,
+    }),
+  )
+  const {log, timeMs} = routeLog(generateMaze(date, 1, attemptId))
+  mock.timers.tick(COUNTDOWN_MS + timeMs)
+  const result = await finish(attemptId, 'practice', log)
+  assert.equal(result.training, true)
+  assert.equal(result.timeMs, timeMs)
 })
 
 test('practice keeps its starting maze across midnight and archived mazes remain playable', async () => {
