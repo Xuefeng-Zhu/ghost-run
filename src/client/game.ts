@@ -67,6 +67,7 @@ type Gesture = {id: number; x: number; y: number; moved: boolean}
 
 const game = element('game')
 const canvas = element('maze', HTMLCanvasElement)
+const mazeLock = element('maze-lock')
 const cue = element('cue')
 const timer = element('timer')
 const ranked = element('ranked', HTMLButtonElement)
@@ -111,7 +112,7 @@ const timeUnit = document.createElement('span')
 timeUnit.textContent = 's'
 
 let today: Today
-let board: ReturnType<typeof createBoard>
+let board: ReturnType<typeof createBoard> | undefined
 let race: Race | undefined
 let changing = false
 let gesture: Gesture | undefined
@@ -234,32 +235,35 @@ function ghostList(element: HTMLElement, ghosts: GhostLabel[]) {
   )
 }
 
-function showHint(inRace: boolean) {
-  const direction = exits(today.maze, today.maze.start)[0]
+function showHint(maze: Maze, inRace: boolean) {
+  const direction = exits(maze, maze.start)[0]
   hint.hidden = hasSteered
   hint.dataset.arrow = direction === undefined ? '' : (arrows[direction] ?? '')
   hint.textContent = inRace ? (touch.matches ? 'Swipe' : 'Press') : 'Start here'
+}
+
+function showBoard(maze: Maze | null) {
+  board?.disconnect()
+  canvas.hidden = !maze
+  mazeLock.hidden = Boolean(maze)
+  board = maze ? createBoard(canvas, maze) : undefined
 }
 
 function present(
   data: Today,
   {lobby = false, focus = true}: PresentOptions = {},
 ) {
-  if (!board || data.date !== today?.date) {
-    board?.disconnect()
-    board = createBoard(canvas, data.maze)
-  }
   today = data
   element('date', HTMLTimeElement).dateTime = data.date
   element('date').textContent = dateLabel.format(new Date(data.date))
-  if (data.rankedResult && !lobby) {
-    showResult(data.rankedResult, data.rankedReplay, {focus})
+  if (data.maze && data.rankedResult && !lobby) {
+    showResult(data.rankedResult, data.maze, data.rankedReplay, {focus})
     return
   }
 
   const {ghosts, total} = data.community
-  element('map-name').textContent = data.maze.name
-  element('map-size').textContent = `${data.maze.size}×${data.maze.size}`
+  element('map-name').textContent = data.name
+  element('map-size').textContent = `${data.size}×${data.size}`
   element('home-streak').textContent = data.streak
     ? `✦ ${data.streak}-day streak`
     : ''
@@ -317,13 +321,8 @@ function present(
           : 'One ranked attempt per day'
   }
   setScreen('home')
-  showHint(false)
-  board.draw({
-    time: 0,
-    segments: [],
-    ghosts: [],
-    reduced: reducedMotion.matches,
-  })
+  showBoard(data.maze)
+  if (data.maze) showHint(data.maze, false)
   nextMazeClock()
   if (focus) element('title').focus({preventScroll: true})
 }
@@ -420,16 +419,17 @@ async function startRace(mode: Mode) {
   changing = true
   ranked.disabled = practice.disabled = again.disabled = true
   try {
-    const {maze, user, community} = today
-    const guest = !user
-    const {attemptId, opponents} = guest
-      ? {
+    const guest = !today.user
+    const {attemptId, maze, opponents, training} = today.user
+      ? await beginRun(mode)
+      : {
           attemptId: crypto.randomUUID(),
+          maze: today.maze,
           opponents: guestBest
-            ? [...community.ghosts, guestBest]
-            : community.ghosts,
+            ? [...today.community.ghosts, guestBest]
+            : today.community.ghosts,
+          training: false,
         }
-      : await beginRun(mode)
     if (mode === 'ranked') today = {...today, rankedStatus: 'spent'}
     const ghosts = opponents.map(ghost => ({
       ...ghost,
@@ -459,7 +459,13 @@ async function startRace(mode: Mode) {
     setDirectionControls(true)
     leave.disabled = false
     element('run-mode').textContent =
-      mode === 'ranked' ? 'Ranked run' : guest ? 'Maze tour' : 'Practice run'
+      mode === 'ranked'
+        ? 'Ranked run'
+        : guest
+          ? 'Maze tour'
+          : training
+            ? 'Training maze'
+            : 'Practice run'
     timeWithUnit(timer, 0)
     element('race-field-label').textContent = 'Ghost field'
     element('race-field').textContent = ghosts.length
@@ -469,12 +475,7 @@ async function startRace(mode: Mode) {
       ? 'Swipe or tap arrows'
       : 'Swipe or use arrow keys'
     setCue(countdown[0])
-    board.draw({
-      time: 0,
-      segments: [],
-      ghosts: [],
-      reduced: reducedMotion.matches,
-    })
+    showBoard(maze)
     canvas.focus({preventScroll: true})
     race.animation = requestAnimationFrame(tick)
   } catch (error) {
@@ -508,7 +509,7 @@ function advanceCountdown(race: Race, now: number) {
   element('race-status').textContent = 'Race started'
   race.startsAt = performance.now()
   setDirectionControls(false)
-  showHint(true)
+  showHint(race.maze, true)
   sound.play('go')
   vibrate(9)
 }
@@ -600,7 +601,7 @@ function updatePass(race: Race, time: number) {
 }
 
 function raceFrame(race: Race, time: number, extra: Partial<BoardFrame> = {}) {
-  board.draw({
+  board?.draw({
     time,
     segments: race.segments,
     ghosts: race.ghosts,
@@ -660,7 +661,7 @@ function tick(now: number) {
 }
 
 function finishTour(completed: Race, log: string): RunResult {
-  const timeMs = replayRun(today.maze, log).timeMs
+  const timeMs = replayRun(completed.maze, log).timeMs
   const personalBest = !guestBest || timeMs < guestBest.timeMs
   if (personalBest) guestBest = {name: 'Your PB', personal: true, timeMs, log}
   return {
@@ -707,16 +708,17 @@ async function saveRace(completed: Race, fresh = false) {
       ),
     ])
     if (race !== completed) return
-    if (mode === 'ranked') {
+    if (mode === 'ranked' && today.user) {
       today = {
         ...today,
+        maze: completed.maze,
         rankedStatus: 'finished',
         rankedResult: result,
         rankedReplay: log,
       }
     }
     race = undefined
-    showResult(result, log, {fresh: true})
+    showResult(result, completed.maze, log, {fresh: true})
   } catch (error) {
     leave.disabled = false
     retry.textContent = 'Retry saving run'
@@ -751,11 +753,13 @@ function animateReplay() {
 
 function showResult(
   result: RunResult,
+  maze: Maze,
   log: string | null,
   {focus = true, fresh = false}: ResultOptions = {},
 ) {
   const isRanked = result.mode === 'ranked'
-  const guest = !result.rank
+  const guest = !today.user
+  const training = result.training === true
   const ghostLine = ghostResultLine(result)
   shownResult = result
   setScreen('result')
@@ -768,14 +772,18 @@ function showResult(
   timeWithUnit(finish, result.timeMs)
   finish.classList.toggle('long', result.timeMs >= 100000)
   element('best-note').textContent = result.personalBest
-    ? '✦ Personal best'
-    : today.maze.name
+    ? isRanked || guest
+      ? '✦ Personal best'
+      : '✦ Faster than your ranked run'
+    : training
+      ? 'Training maze'
+      : maze.name
   element('rank-label').textContent =
     isRanked || guest ? 'Community rank' : 'Practice pace'
   withSmall(
     element('result-rank'),
-    guest ? '—' : `#${result.rank}`,
-    guest ? '' : `of ${result.total}`,
+    result.rank ? `#${result.rank}` : '—',
+    result.rank ? `of ${result.total}` : '',
   )
   withSmall(
     element('result-streak'),
@@ -817,10 +825,10 @@ function showResult(
   cancelAnimationFrame(replayFrame)
   replayBoard?.disconnect()
   if (log) {
-    finishReplay = replayRun(today.maze, log)
+    finishReplay = replayRun(maze, log)
     replayBoard = createBoard(
       element('finish-replay', HTMLCanvasElement),
-      today.maze,
+      maze,
       {preview: true},
     )
     replayBoard.draw({

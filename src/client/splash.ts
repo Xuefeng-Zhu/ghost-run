@@ -1,6 +1,5 @@
 import {requestExpandedMode} from '@devvit/web/client'
 import {FIRST_RUN_MESSAGE, timeText, utcDate} from '../shared/api.ts'
-import {generateMaze} from '../shared/maze.ts'
 import {createBoard} from './board.ts'
 import {element} from './dom.ts'
 import {getPreview} from './fetch.ts'
@@ -39,12 +38,11 @@ async function refresh() {
       : preview.date === utcDate()
         ? FIRST_RUN_MESSAGE
         : 'This maze went unclaimed.'
-    if (!board) {
-      board = createBoard(canvas, generateMaze(preview.date, preview.version), {
-        preview: true,
-        showPlayer: false,
-      })
-    }
+    board?.disconnect()
+    board = createBoard(canvas, preview.maze, {
+      preview: true,
+      showPlayer: false,
+    })
   } catch {
     note.textContent = 'Live stats are temporarily unavailable.'
   }

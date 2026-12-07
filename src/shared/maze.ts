@@ -177,17 +177,26 @@ function hasEnoughDecisions(maze: Maze, route: number[]) {
   )
 }
 
-export function generateMaze(
-  date: string,
-  version: number = mazeVersionForDate(date),
-): Maze {
-  if (version !== 1 && version !== mazeVersionForDate(date))
-    throw new Error('Unknown maze version.')
+export function mazeDay(date: string) {
   if (!isDate(date)) throw new Error('Invalid puzzle date.')
   const day = DAYS[new Date(date).getUTCDay()]
   if (!day) throw new Error('Invalid puzzle date.')
-  const {name, size, target} = day
-  const random = seededRandom(`ghost-run/maze/v${version}/${date}`)
+  return day
+}
+
+export function generateMaze(
+  date: string,
+  version: number = mazeVersionForDate(date),
+  trainingAttempt?: string,
+): Maze {
+  if (version !== 1 && version !== mazeVersionForDate(date))
+    throw new Error('Unknown maze version.')
+  const {name, size, target} = mazeDay(date)
+  const seed =
+    trainingAttempt === undefined
+      ? `ghost-run/maze/v${version}/${date}`
+      : `ghost-run/training/v${version}/${date}/${trainingAttempt}`
+  const random = seededRandom(seed)
   let best: Maze | undefined
   let bestDistance = Infinity
   // Keep trying past the normal batch if it produced no playable candidate.

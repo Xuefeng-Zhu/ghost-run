@@ -48,7 +48,7 @@ async function route(req: IncomingMessage, rsp: ServerResponse): Promise<void> {
   const path = req.url?.split('?', 1)[0]
   switch (`${req.method} ${path}`) {
     case `GET ${Endpoint.Preview}`:
-      return writeJson(rsp, await getPreview(requirePost()))
+      return writeJson(rsp, await getPreview(requirePost(), context.userId))
     case `GET ${Endpoint.Today}`:
       return writeJson(
         rsp,

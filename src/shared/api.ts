@@ -34,12 +34,14 @@ export type GhostLabel = {
   self?: boolean
   fieldIndex?: number
 }
-export type Ghost = GhostLabel & {timeMs: number; log: string}
-export type Community = {total: number; ghosts: Ghost[]}
+export type Standing = GhostLabel & {timeMs: number}
+export type Ghost = Standing & {log: string}
+export type Community<T = Ghost> = {total: number; ghosts: T[]}
 export type RunResult = {
   attemptId: string
   date: string
   mode: Mode
+  training?: true
   timeMs: number
   personalBest: boolean
   rank: number
@@ -48,25 +50,31 @@ export type RunResult = {
   beaten: GhostLabel[]
   raced: number
 }
-export type Today = {
+export type Today = Pick<Maze, 'name' | 'size'> & {
   date: string
-  maze: Maze
-  user: Player | null
-  community: Community
   streak: number
   rankedStatus: RankedStatus
   rankedResult: RunResult | null
   rankedReplay: string | null
-}
+} & (
+    | {user: null; maze: Maze; community: Community}
+    | {user: Player; maze: Maze | null; community: Community<Standing>}
+  )
 export type Preview = {
   date: string
   name: string
   size: number
   version: number
+  maze: Maze
   total: number
   bestTimeMs: number | null
 }
-export type StartedRun = {attemptId: string; opponents: Ghost[]}
+export type StartedRun = {
+  attemptId: string
+  maze: Maze
+  opponents: Ghost[]
+  training: boolean
+}
 export type RunRef = {attemptId: string; mode: Mode}
 export type FinishInput = RunRef & {log: string}
 export type ShareResponse = {status: 'posted' | 'copy'}
@@ -88,7 +96,7 @@ export function resultShareText(result: RunResult) {
   const time = `${timeText(result.timeMs)}s`
   const score = result.rank
     ? `${time} · ${pace} #${result.rank}/${result.total}`
-    : `${time} · Maze tour`
+    : `${time} · ${result.training ? 'Training maze' : 'Maze tour'}`
   const streak = `${result.streak}-day streak`
   const ghosts =
     '👻'.repeat(result.beaten.length) +

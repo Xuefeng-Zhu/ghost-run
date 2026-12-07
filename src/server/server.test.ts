@@ -299,7 +299,8 @@ async function finish(
   )
 }
 
-test('empty posts expose the real maze, and guests cannot write runs', async () => {
+test('guests see the daily maze and can only tour it locally', async () => {
+  const maze = generateMaze(date)
   const preview = await json<Preview>(
     request(Endpoint.Preview, {user: 'guest'}),
   )
@@ -308,18 +309,21 @@ test('empty posts expose the real maze, and guests cannot write runs', async () 
     name: 'Backstreets',
     size: 9,
     version: 1,
+    maze,
     total: 0,
     bestTimeMs: null,
   })
   const guest = await json<Today>(request(Endpoint.Today, {user: 'guest'}))
   assert.equal(guest.user, null)
   assert.equal(guest.rankedStatus, 'guest')
+  assert.deepEqual(guest.maze, maze)
   assert.deepEqual(guest.community, {total: 0, ghosts: []})
-  assert.equal(
-    (await request(Endpoint.Start, {user: 'guest', payload: {mode: 'ranked'}}))
-      .status,
-    401,
-  )
+  for (const mode of ['ranked', 'practice']) {
+    assert.equal(
+      (await request(Endpoint.Start, {user: 'guest', payload: {mode}})).status,
+      401,
+    )
+  }
   assert.equal(
     (await request(Endpoint.Preview, {post: 't3_unknown'})).status,
     404,
@@ -344,7 +348,10 @@ test('ranked claim is exclusive, replay time is authoritative, and a finish can 
   const accepted = claims.find(response => response.ok)
   assert.ok(accepted)
   assert.deepEqual(claims.map(response => response.status).sort(), [200, 409])
-  const {attemptId, opponents} = await json<StartedRun>(accepted)
+  const {attemptId, maze, opponents, training} =
+    await json<StartedRun>(accepted)
+  assert.deepEqual(maze, generateMaze(date))
+  assert.equal(training, false)
   assert.deepEqual(opponents, [])
   const {log, timeMs} = routeLog(generateMaze(date), 35)
   const ranked = {attemptId, mode: 'ranked', log}
@@ -352,6 +359,15 @@ test('ranked claim is exclusive, replay time is authoritative, and a finish can 
   mock.timers.tick(COUNTDOWN_MS + timeMs)
   assert.equal(
     (await request(Endpoint.Finish, {payload: {...ranked, log: '0'}})).status,
+    422,
+  )
+  const trainingMaze = generateMaze(date, 1, 'training-fixture')
+  assert.equal(
+    (
+      await request(Endpoint.Finish, {
+        payload: {...ranked, log: routeLog(trainingMaze).log},
+      })
+    ).status,
     422,
   )
   assert.equal(
@@ -367,6 +383,7 @@ test('ranked claim is exclusive, replay time is authoritative, and a finish can 
   const today = await json<Today>(request(Endpoint.Today))
   assert.equal(today.user?.name, 'Alice')
   assert.equal(today.rankedStatus, 'finished')
+  assert.deepEqual(today.maze, maze)
   assert.deepEqual(today.rankedResult, result)
   assert.equal(today.rankedReplay, log)
   assert.deepEqual(
@@ -399,7 +416,7 @@ test('new ranked runs and their ghosts use the full per-cell timing', async () =
   mock.timers.tick(1)
   assert.equal((await finish(attemptId, 'ranked', log)).timeMs, expected)
 
-  const {opponents} = await start('practice', {user: 'bob'})
+  const {opponents} = await start('ranked', {user: 'bob'})
   assert.equal(opponents.length, 1)
   const [ghost] = opponents
   assert.ok(ghost)
@@ -435,7 +452,55 @@ test('concurrent ranked finishes keep stable ranks, with tied times sharing a pl
   assert.equal(result.total, 3)
 })
 
-test('races take the five leading ranked ghosts plus the player’s best practice', async () => {
+test('signed-in practice uses a separate solo maze until a ranked finish is recorded', async () => {
+  const maze = generateMaze(date)
+  const {attemptId} = await start('ranked', {user: 'bob'})
+  const ranked = routeLog(maze)
+  mock.timers.tick(COUNTDOWN_MS + ranked.timeMs)
+  await finish(attemptId, 'ranked', ranked.log, {user: 'bob'})
+
+  const lobby = await json<Today>(request(Endpoint.Today))
+  assert.equal(lobby.rankedStatus, 'available')
+  assert.equal(lobby.maze, null)
+  assert.equal(lobby.rankedReplay, null)
+  assert.equal(lobby.community.ghosts[0]?.name, 'Bob')
+  assert.ok(!('log' in (lobby.community.ghosts[0] ?? {})))
+  const preview = await json<Preview>(request(Endpoint.Preview))
+  assert.deepEqual(preview.maze, generateMaze(date, 1, 'preview'))
+  assert.notDeepEqual(preview.maze.passages, maze.passages)
+  const guest = await json<Today>(request(Endpoint.Today, {user: 'guest'}))
+  assert.ok(!guest.user)
+  assert.equal(guest.community.ghosts[0]?.log, ranked.log)
+
+  const first = await start('practice')
+  assert.equal(first.training, true)
+  assert.deepEqual(first.maze, generateMaze(date, 1, first.attemptId))
+  assert.equal(first.maze.size, maze.size)
+  assert.notDeepEqual(first.maze.passages, maze.passages)
+  assert.deepEqual(first.opponents, [])
+  const practice = routeLog(first.maze)
+  mock.timers.tick(COUNTDOWN_MS + practice.timeMs)
+  const result = await finish(first.attemptId, 'practice', practice.log)
+  assert.equal(result.training, true)
+  assert.equal(result.timeMs, practice.timeMs)
+  assert.equal(result.rank, 0)
+  assert.equal(result.raced, 0)
+  assert.deepEqual(await finish(first.attemptId, 'practice', '0'), result)
+  assert.equal(read(`played:${postId}:${ids.alice}`), undefined)
+  assert.equal(read(`replay:${postId}:${ids.alice}`), undefined)
+  assert.equal(read(`practice:${postId}:${ids.alice}`), undefined)
+  assert.deepEqual(sorted(`runs:${postId}`), [
+    {member: ids.bob, score: ranked.timeMs},
+  ])
+  assert.deepEqual(sorted(`streak:${ids.alice}`), [])
+  assert.deepEqual(await json<Today>(request(Endpoint.Today)), lobby)
+
+  const second = await start('practice')
+  assert.notEqual(second.attemptId, first.attemptId)
+  assert.deepEqual(second.opponents, [])
+})
+
+test('ranked finishes unlock daily practice without saving practice ghosts', async () => {
   const maze = generateMaze(date)
   for (let index = 1; index <= 6; index++) {
     const id = `t2_existing${index}`
@@ -446,8 +511,20 @@ test('races take the five leading ranked ghosts plus the player’s best practic
       JSON.stringify({name: `Runner${index}`, timeMs, log}),
     )
   }
+  const ranked = await start('ranked')
+  assert.deepEqual(
+    ranked.opponents.map(ghost => ghost.name),
+    ['Runner1', 'Runner2', 'Runner3', 'Runner4', 'Runner5'],
+  )
+  const slower = routeLog(maze, 550)
+  mock.timers.tick(COUNTDOWN_MS + slower.timeMs)
+  await finish(ranked.attemptId, 'ranked', slower.log)
+  assert.deepEqual((await json<Preview>(request(Endpoint.Preview))).maze, maze)
+
   const first = await start('practice')
-  assert.equal(first.opponents.length, 5)
+  assert.equal(first.training, false)
+  assert.deepEqual(first.maze, maze)
+  assert.deepEqual(first.opponents, ranked.opponents)
   const practice = routeLog(maze, 15)
   mock.timers.tick(COUNTDOWN_MS + practice.timeMs)
   const result = await finish(first.attemptId, 'practice', practice.log)
@@ -455,35 +532,43 @@ test('races take the five leading ranked ghosts plus the player’s best practic
   assert.equal(result.beaten.length, 5)
   assert.equal(result.rank, 1)
   assert.equal(result.personalBest, true)
-  const second = await start('practice')
+  assert.deepEqual((await start('practice')).opponents, ranked.opponents)
   assert.deepEqual(
-    second.opponents.map(ghost => ghost.name),
-    ['Runner1', 'Runner2', 'Runner3', 'Runner4', 'Runner5', 'Alice'],
+    JSON.parse(read(`replay:${postId}:${ids.alice}`) ?? 'null'),
+    {name: 'Alice', log: slower.log, timeMs: slower.timeMs},
   )
-  assert.equal(
-    second.opponents.find(ghost => ghost.personal)?.log,
-    practice.log,
-  )
-  assert.equal((await json<Preview>(request(Endpoint.Preview))).total, 6)
-  const slower = routeLog(maze, 500)
-  mock.timers.tick(COUNTDOWN_MS + slower.timeMs)
-  await finish(second.attemptId, 'practice', slower.log)
+  assert.equal(read(`practice:${postId}:${ids.alice}`), undefined)
+  assert.equal((await json<Preview>(request(Endpoint.Preview))).total, 7)
+})
+
+test('leaving ranked keeps practice on training mazes', async () => {
   const ranked = await start('ranked')
-  assert.equal(
-    ranked.opponents.find(ghost => ghost.personal)?.log,
-    practice.log,
-  )
   const ref = {attemptId: ranked.attemptId, mode: 'ranked'}
   await json(request(Endpoint.Leave, {payload: ref}))
   assert.equal(
-    (await request(Endpoint.Finish, {payload: {...ref, log: practice.log}}))
-      .status,
+    (
+      await request(Endpoint.Finish, {
+        payload: {...ref, log: routeLog(ranked.maze).log},
+      })
+    ).status,
     409,
   )
-  assert.equal(
-    (await json<Today>(request(Endpoint.Today))).rankedStatus,
-    'spent',
-  )
+  const lobby = await json<Today>(request(Endpoint.Today))
+  assert.equal(lobby.rankedStatus, 'spent')
+  assert.equal(lobby.maze, null)
+  assert.equal((await start('practice')).training, true)
+})
+
+test('practice keeps its starting maze across midnight and archived mazes remain playable', async () => {
+  mock.timers.setTime(Date.parse(date) + DAY_MS - 1000)
+  const run = await start('practice')
+  assert.equal(run.training, true)
+  const {log, timeMs} = routeLog(run.maze)
+  mock.timers.tick(COUNTDOWN_MS + timeMs)
+  assert.equal((await finish(run.attemptId, 'practice', log)).timeMs, timeMs)
+  const archive = await start('practice')
+  assert.equal(archive.training, false)
+  assert.deepEqual(archive.maze, generateMaze(date))
 })
 
 test('streaks count previous UTC finishes and expire after a missed day', async () => {
@@ -558,8 +643,9 @@ test('install, mod menu and midnight cron share publication and save each post d
   assert.equal(preview.version, 2)
   assert.deepEqual(
     (await json<Today>(request(Endpoint.Today, {post: second.id}))).maze,
-    generateMaze(preview.date),
+    null,
   )
+  assert.deepEqual(preview.maze, generateMaze(preview.date, 2, 'preview'))
 })
 
 test('an ambiguous publication is reconciled before submitting another post', async t => {
@@ -584,7 +670,7 @@ test('an ambiguous publication is reconciled before submitting another post', as
 test('share posts the verified spoiler-free result once and supports copy fallback', async t => {
   t.mock.method(console, 'error', () => {})
   const practice = await start('practice')
-  const {log, timeMs} = routeLog(generateMaze(date))
+  const {log, timeMs} = routeLog(practice.maze)
   mock.timers.tick(COUNTDOWN_MS + timeMs)
   await finish(practice.attemptId, 'practice', log)
   const payload = {
@@ -619,6 +705,6 @@ test('share posts the verified spoiler-free result once and supports copy fallba
   assert.equal(comment.runAs, 'USER')
   assert.equal(comment.id, postId)
   assert.match(comment.text, /Ghost Run · 2026-12-07/)
-  assert.match(comment.text, /Practice pace #1\/1/)
+  assert.match(comment.text, /Training maze/)
   assert.ok(!comment.text.includes(log) && !comment.text.includes('spoiler'))
 })

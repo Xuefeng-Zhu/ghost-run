@@ -1,13 +1,13 @@
 # Ghost Run
 
-Race a new maze each UTC day against the ghosts of previous runners. The five fastest ranked replays appear in the ghost field. Practice can add a personal ghost without changing the community leaderboard.
+Race a new maze each UTC day against the ghosts of previous runners. The five fastest ranked replays appear in the ghost field. Practice leaves the leaderboard and ghost field untouched.
 
 ## How to play
 
-Open the inline Reddit post to see a corner of the maze, the runner count, and the fastest time. **Race the ghosts** opens the full maze. The POC’s weekday progression starts at 9×9 on Monday and reaches 21×21 on Sunday.
+The inline Reddit post shows a maze preview, the runner count, and the fastest time. **Race the ghosts** opens the game. The weekday progression starts at 9×9 on Monday and reaches 21×21 on Sunday.
 
 - Swipe, use the arrow keys, or tap the directional pad. Each move glides through bends until the next junction, dead end, or exit. You can queue one turn during a glide.
-- Starting a ranked run uses that day’s attempt, even if you leave. Practice stays open on archived posts. Logged-out players can tour the maze and view the run log. **Log in to build** opens Reddit’s sign-in prompt.
+- Starting a ranked run reveals today’s maze at the countdown and uses that day’s attempt, even if you leave. Signed-in players practice solo on a training maze until they record a ranked finish. They can then replay the daily maze in Practice. Archived mazes remain playable, and logged-out players can tour the daily maze and view the run log. **Log in to build** opens Reddit’s sign-in prompt.
 - The finish card shows your time, placement, streak, ghosts beaten, and a replay of the finish. **Post to comments** shares a spoiler-free score from your Reddit account. If Reddit declines the action, the game offers clipboard or selectable text.
 - The sound toggle and first-turn hint remember their state on the device. Reduced motion disables decorative motion, haptics, and automatic finish replay.
 
@@ -29,7 +29,6 @@ Keys live in the app installation’s Redis namespace.
 | `runs:{postId}`                         | Sorted set of Reddit user IDs scored by validated finish milliseconds                         |
 | `replay:{postId}:{userId}`              | Ranked name, time, and compact input log                                                      |
 | `played:{postId}:{userId}`              | Ranked attempt claim, server start, opponent snapshot, and finish receipt or abandoned status |
-| `practice:{postId}:{userId}`            | Fastest verified practice replay for that maze                                                |
 | `session:{postId}:{userId}:{attemptId}` | Expiring practice attempt and result receipt                                                  |
 | `streak:{userId}`                       | Sorted set of ranked finish dates scored by UTC day number                                    |
 | `shared:{postId}:{userId}:{attemptId}`  | Comment submission claim and receipt                                                          |
@@ -49,7 +48,7 @@ npm run test:unit
 npm run build
 ```
 
-`npm test` runs all four checks. The tests exercise the POC’s maze layouts, replay validation, ranked claims and concurrent finishes, practice ghosts, streaks, publication, and comment fallback. Reddit and Redis calls in the route tests use local mocks.
+`npm test` runs all four checks. The tests exercise maze layouts, replay validation, ranked claims and concurrent finishes, training and daily practice, streaks, publication, and comment fallback. Reddit and Redis calls in the route tests use local mocks.
 
 With a Reddit developer account and a test subreddit you moderate, authenticate and run either playtest command. Replace `your_test_sub` with the subreddit name.
 

@@ -48,14 +48,26 @@ test('maze version 1 matches the POC and remains the default through December 7'
   }
 })
 
-test('new daily mazes are deterministic trees with decisions and nearby dead ends', () => {
+test('daily and training mazes are deterministic trees with decisions and nearby dead ends', () => {
   const first = Date.parse('2026-12-08')
-  for (let index = 0; index < 84; index++) {
+  const cases = [
+    ...Array.from({length: 84}, (_, index) => ({index, salt: undefined})),
+    ...Array.from({length: 7}, (_, index) => ({index, salt: 'training-test'})),
+  ]
+  for (const {index, salt} of cases) {
     const date = utcDate(first + index * DAY_MS)
-    const maze = generateMaze(date)
+    const maze = generateMaze(date, 2, salt)
     assert.equal(maze.size, 9 + 2 * ((index + 1) % 7))
     assert.equal(maze.version, 2)
-    assert.deepEqual(maze, generateMaze(date, 2), date)
+    assert.deepEqual(maze, generateMaze(date, 2, salt), date)
+    if (salt) {
+      assert.notDeepEqual(maze.passages, generateMaze(date).passages, date)
+      assert.notDeepEqual(
+        maze.passages,
+        generateMaze(date, 2, 'another-attempt').passages,
+        date,
+      )
+    }
 
     const connected = new Set([maze.start])
     for (const cell of connected) {

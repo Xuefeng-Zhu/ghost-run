@@ -301,6 +301,18 @@ button:disabled {
   border-radius: inherit;
   box-shadow: inset 0 0 0 1px #c9adff16;
 }
+.maze-lock {
+  display: grid;
+  place-content: center;
+  height: 100%;
+  margin: 0;
+  padding: 16px;
+  background: radial-gradient(ellipse at 50% 35%, #35274e, var(--panel) 75%);
+  color: var(--muted);
+  font: 600 13px / 1.5 var(--mono);
+  text-align: center;
+  text-wrap: balance;
+}
 #maze {
   display: block;
   width: 100%;

@@ -10,21 +10,23 @@ import {
   type Mode,
   type Player,
   type Preview,
+  type RankedStatus,
   type RunRef,
   type RunResult,
+  type Standing,
   type StartedRun,
   type Today,
   utcDate,
 } from '../shared/api.ts'
-import {generateMaze} from '../shared/maze.ts'
+import {generateMaze, mazeDay} from '../shared/maze.ts'
 import {COUNTDOWN_MS, MAX_TIME_MS, replayRun} from '../shared/replay.ts'
 
 export type Puzzle = {date: string; version: number}
-type Opponent = Omit<Ghost, 'id' | 'log'>
 type Session = {
   id: string
   startedAt: number
-  opponents: Opponent[]
+  opponents: Standing[]
+  training?: true // Older practice sessions used the daily maze.
   abandoned?: boolean
   result?: RunResult
 }
@@ -35,8 +37,6 @@ export const puzzleKey = (postId: T3) => `maze:${postId}`
 const leaderboardKey = (postId: T3) => `runs:${postId}`
 const replayKey = (postId: T3, userId: string) => `replay:${postId}:${userId}`
 const playedKey = (postId: T3, userId: string) => `played:${postId}:${userId}`
-const practiceKey = (postId: T3, userId: string) =>
-  `practice:${postId}:${userId}`
 const streakKey = (userId: string) => `streak:${userId}`
 const sessionKey = (postId: T3, userId: string, run: RunRef) =>
   run.mode === 'ranked'
@@ -62,15 +62,39 @@ async function getPuzzle(postId: T3) {
   return puzzle
 }
 
-export async function getPreview(postId: T3): Promise<Preview> {
+async function getRankedRun(postId: T3, userId: string) {
+  return parse<Session>(await redis.get(playedKey(postId, userId)))
+}
+
+function canPracticeDaily(date: string, run: Session | null) {
+  return date < utcDate() || Boolean(run?.result)
+}
+
+export async function getPreview(
+  postId: T3,
+  userId?: string,
+): Promise<Preview> {
   const {date, version} = await getPuzzle(postId)
-  const {name, size} = generateMaze(date, version)
   const key = leaderboardKey(postId)
-  const [total, best] = await Promise.all([
+  const [total, best, run] = await Promise.all([
     redis.zCard(key),
     redis.zRange(key, 0, 0),
+    userId ? getRankedRun(postId, userId) : null,
   ])
-  return {date, name, size, version, total, bestTimeMs: best[0]?.score ?? null}
+  const maze = generateMaze(
+    date,
+    version,
+    userId && !canPracticeDaily(date, run) ? 'preview' : undefined,
+  )
+  return {
+    date,
+    name: maze.name,
+    size: maze.size,
+    version,
+    maze,
+    total,
+    bestTimeMs: best[0]?.score ?? null,
+  }
 }
 
 async function getCommunity(postId: T3, userId?: string): Promise<Community> {
@@ -121,7 +145,7 @@ export async function getToday(
   user: Player | null,
 ): Promise<Today> {
   const {date, version} = await getPuzzle(postId)
-  const maze = generateMaze(date, version)
+  const {name, size} = mazeDay(date)
   const communityRequest = getCommunity(postId, user?.id)
   const [community, data, streak] = await Promise.all([
     communityRequest,
@@ -131,24 +155,35 @@ export async function getToday(
     user ? countStreak(streakKey(user.id), dayNumber(date), true) : 0,
   ])
   const run = parse<Session>(data[0])
-  const replay = parse<Ghost>(data[1])
-  return {
+  const rankedResult = run?.result ?? null
+  const rankedStatus: RankedStatus = rankedResult
+    ? 'finished'
+    : !user
+      ? 'guest'
+      : date !== utcDate()
+        ? 'closed'
+        : run
+          ? 'spent'
+          : 'available'
+  const daily = {
     date,
-    maze,
-    user,
-    community,
+    name,
+    size,
     streak,
-    rankedStatus: run?.result
-      ? 'finished'
-      : !user
-        ? 'guest'
-        : date !== utcDate()
-          ? 'closed'
-          : run
-            ? 'spent'
-            : 'available',
-    rankedResult: run?.result ?? null,
-    rankedReplay: replay?.log ?? null,
+    rankedStatus,
+    rankedResult,
+    rankedReplay: rankedResult ? (parse<Ghost>(data[1])?.log ?? null) : null,
+  }
+  if (!user)
+    return {...daily, user, maze: generateMaze(date, version), community}
+  return {
+    ...daily,
+    user,
+    maze: canPracticeDaily(date, run) ? generateMaze(date, version) : null,
+    community: {
+      total: community.total,
+      ghosts: community.ghosts.map(({log: _log, ...ghost}) => ghost),
+    },
   }
 }
 
@@ -157,26 +192,18 @@ export async function beginRun(
   player: Player,
   mode: Mode,
 ): Promise<StartedRun> {
-  const {date} = await getPuzzle(postId)
+  const {date, version} = await getPuzzle(postId)
   if (mode === 'ranked' && date !== utcDate()) {
     throw new RunError(409, 'Ranked runs are closed for this maze.')
   }
-  const [{ghosts}, rawPractice] = await Promise.all([
-    getCommunity(postId, player.id),
-    redis.get(practiceKey(postId, player.id)),
-  ])
-  const personal = parse<Ghost>(rawPractice)
-  const duplicate = ghosts.find(
-    ghost => ghost.self && ghost.log === personal?.log,
-  )
-  const opponents = duplicate
-    ? ghosts.map(ghost =>
-        ghost === duplicate ? {...ghost, personal: true} : ghost,
-      )
-    : personal
-      ? [...ghosts, {...personal, personal: true}]
-      : ghosts
+  const training =
+    mode === 'practice' &&
+    !canPracticeDaily(date, await getRankedRun(postId, player.id))
+  const opponents = training
+    ? []
+    : (await getCommunity(postId, player.id)).ghosts
   const attemptId = randomUUID()
+  const maze = generateMaze(date, version, training ? attemptId : undefined)
   const startedAt = Date.now()
   if (mode === 'ranked' && date !== utcDate(startedAt)) {
     throw new RunError(409, 'Ranked runs are closed for this maze.')
@@ -184,13 +211,8 @@ export async function beginRun(
   const run: Session = {
     id: attemptId,
     startedAt,
-    opponents: opponents.map(({name, personal, self, fieldIndex, timeMs}) => ({
-      name,
-      personal,
-      self,
-      fieldIndex,
-      timeMs,
-    })),
+    opponents: opponents.map(({log: _log, ...ghost}) => ghost),
+    ...(training && {training: true}),
   }
   const claimed = await redis.set(
     sessionKey(postId, player.id, {mode, attemptId}),
@@ -204,7 +226,7 @@ export async function beginRun(
   )
   if (!claimed)
     throw new RunError(409, 'Today’s ranked run has already started.')
-  return {attemptId, opponents}
+  return {attemptId, maze, opponents, training}
 }
 
 async function pace(key: string, player: Player, mode: Mode, timeMs: number) {
@@ -236,7 +258,6 @@ export async function finishRun(
   const receivedAt = Date.now()
   const {date, version} = await getPuzzle(postId)
   const session = sessionKey(postId, player.id, input)
-  const best = practiceKey(postId, player.id)
   const replay = replayKey(postId, player.id)
   const runs = leaderboardKey(postId)
   const streak = streakKey(player.id)
@@ -252,9 +273,11 @@ export async function finishRun(
     throw new RunError(409, 'This run has expired.')
   }
 
+  const training = !ranked && initial.training === true
   let timeMs: number
   try {
-    timeMs = replayRun(generateMaze(date, version), input.log).timeMs
+    const maze = generateMaze(date, version, training ? initial.id : undefined)
+    timeMs = replayRun(maze, input.log).timeMs
   } catch (error) {
     throw new RunError(
       422,
@@ -265,28 +288,24 @@ export async function finishRun(
     throw new RunError(422, 'The replay is longer than the elapsed run.')
   }
 
-  const stored: Ghost = {name: player.name, timeMs, log: input.log}
   const day = dayNumber(date)
   for (let attempt = 0; attempt < 8; attempt++) {
-    const txn = await redis.watch(session, best, runs, streak)
+    const txn = await redis.watch(session, streak, ...(training ? [] : [runs]))
     let inMulti = false
     let executed = false
     try {
-      const [rawRun, rawBest, rawRanked] = await redis.mGet([
-        session,
-        best,
-        replay,
-      ])
+      const [rawRun, rawRanked] = await redis.mGet(
+        training ? [session] : [session, replay],
+      )
       const run = parse<Session>(rawRun)
       if (run?.id !== input.attemptId || run.abandoned) {
         throw new RunError(409, 'This run is no longer active.')
       }
       if (run.result) return run.result
 
-      const practiceTime = parse<Ghost>(rawBest)?.timeMs ?? Infinity
-      const rankedTime = parse<Ghost>(rawRanked)?.timeMs ?? Infinity
+      const rankedTime = parse<Ghost>(rawRanked)?.timeMs
       const [placement, previousStreak] = await Promise.all([
-        pace(runs, player, input.mode, timeMs),
+        training ? {rank: 0, total: 0} : pace(runs, player, input.mode, timeMs),
         ranked ? countStreak(streak, day - 1) : countStreak(streak, day, true),
       ])
       const result: RunResult = {
@@ -294,7 +313,8 @@ export async function finishRun(
         date,
         mode: input.mode,
         timeMs,
-        personalBest: timeMs < Math.min(practiceTime, rankedTime),
+        ...(training && {training: true}),
+        personalBest: rankedTime === undefined ? ranked : timeMs < rankedTime,
         ...placement,
         streak: previousStreak + Number(ranked),
         beaten: run.opponents.flatMap(({timeMs: opponentTime, ...label}) =>
@@ -307,6 +327,7 @@ export async function finishRun(
       inMulti = true
       const receipt = JSON.stringify({...run, result})
       if (ranked) {
+        const stored: Ghost = {name: player.name, timeMs, log: input.log}
         await txn.mSet({[session]: receipt, [replay]: JSON.stringify(stored)})
         await txn.zAdd(runs, {member: player.id, score: timeMs})
         await txn.zAdd(streak, {member: date, score: day})
@@ -314,7 +335,6 @@ export async function finishRun(
         await txn.set(session, receipt, {
           expiration: new Date(receivedAt + SESSION_MS),
         })
-        if (timeMs < practiceTime) await txn.set(best, JSON.stringify(stored))
       }
       const replies: unknown[] | null = await txn.exec()
       executed = true
