@@ -1,8 +1,8 @@
 import {context, reddit, redis} from '@devvit/web/server'
 import type {T3} from '@devvit/web/shared'
 import {DAY_MS, utcDate} from '../shared/api.ts'
-import {generateMaze, MAZE_VERSION} from '../shared/maze.ts'
-import {puzzleKey} from './db.ts'
+import {generateMaze, mazeVersionForDate} from '../shared/maze.ts'
+import {type Puzzle, puzzleKey} from './db.ts'
 
 type DailyPost = {id: T3; url: string}
 type Publication = DailyPost | {pending: true}
@@ -53,8 +53,12 @@ export async function createDailyPost(
   await redis.set(FIRST_DATE, date, {nx: true})
   const firstDate = await redis.get(FIRST_DATE)
   if (!firstDate) throw new Error('Ghost Run first date is missing')
-  const puzzle = {date, version: MAZE_VERSION}
-  const title = dailyTitle(date, firstDate, generateMaze(date).size)
+  const puzzle: Puzzle = {date, version: mazeVersionForDate(date)}
+  const title = dailyTitle(
+    date,
+    firstDate,
+    generateMaze(date, puzzle.version).size,
+  )
   const {appSlug, subredditName} = context
 
   let post: DailyPost | undefined

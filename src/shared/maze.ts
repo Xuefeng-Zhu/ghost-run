@@ -1,3 +1,5 @@
+const BRANCHING_MAZE_VERSION = 2
+
 export type Maze = {
   date: string
   name: string
@@ -5,9 +7,14 @@ export type Maze = {
   start: number
   exit: number
   passages: number[]
+  version?: typeof BRANCHING_MAZE_VERSION // Version 1 mazes omit this field.
 }
 
-export const MAZE_VERSION = 1
+export type Path = [number, number, ...number[]]
+
+export function mazeVersionForDate(date: string) {
+  return date < '2026-12-08' ? 1 : BRANCHING_MAZE_VERSION
+}
 
 export const DIRECTIONS = [
   {x: 0, y: -1},
@@ -72,6 +79,25 @@ export function directionBetween(size: number, from: number, to: number) {
   )
 }
 
+// A turn follows the corridor, including bends, until the next decision point.
+export function traceMove(maze: Maze, start: number, direction: number) {
+  let current = move(maze, start, direction)
+  if (current < 0) return null
+  let previous = start
+  const path: Path = [start, current]
+  while (current !== maze.exit && current !== maze.start) {
+    const back = directionBetween(maze.size, current, previous)
+    const [onward, alternative] = exits(maze, current).filter(
+      option => option !== back,
+    )
+    if (onward === undefined || alternative !== undefined) break
+    previous = current
+    current = move(maze, current, onward)
+    path.push(current)
+  }
+  return {path, destination: current}
+}
+
 function carve(size: number, random: () => number) {
   const passages = Array<number>(size * size).fill(0)
   const stack = [0]
@@ -124,31 +150,66 @@ export function solveMaze(maze: Maze) {
   return []
 }
 
-export function generateMaze(date: string, version = MAZE_VERSION): Maze {
-  if (version !== 1) throw new Error('Unknown maze version.')
+function hasEnoughDecisions(maze: Maze, route: number[]) {
+  const routeCells = new Set(route)
+  // A tree has one solution route. Each junction along it stops the glide.
+  let inputs = 1
+  let nearDeadEnds = 0
+  for (const cell of route.slice(1, -1)) {
+    const options = exits(maze, cell)
+    if (options.length < 3) continue
+    inputs++
+    const hasDeadEnd = options.some(direction => {
+      if (routeCells.has(move(maze, cell, direction))) return false
+      const branch = traceMove(maze, cell, direction)
+      return (
+        branch &&
+        branch.path.length >= 3 &&
+        branch.path.length <= 7 &&
+        exits(maze, branch.destination).length === 1
+      )
+    })
+    if (hasDeadEnd) nearDeadEnds++
+  }
+  return (
+    inputs >= Math.floor((2 * maze.size) / 3) &&
+    nearDeadEnds >= Math.floor((maze.size - 1) / 4)
+  )
+}
+
+export function generateMaze(
+  date: string,
+  version: number = mazeVersionForDate(date),
+): Maze {
+  if (version !== 1 && version !== mazeVersionForDate(date))
+    throw new Error('Unknown maze version.')
   if (!isDate(date)) throw new Error('Invalid puzzle date.')
   const day = DAYS[new Date(date).getUTCDay()]
   if (!day) throw new Error('Invalid puzzle date.')
   const {name, size, target} = day
-  const random = seededRandom(`ghost-run/maze/v1/${date}`)
+  const random = seededRandom(`ghost-run/maze/v${version}/${date}`)
   let best: Maze | undefined
   let bestDistance = Infinity
-  for (let i = 0; i < 32; i++) {
-    const maze = {
+  // Keep trying past the normal batch if it produced no playable candidate.
+  for (let attempt = 0; attempt < 32 || !best; attempt++) {
+    const maze: Maze = {
       date,
       name,
       size,
       start: 0,
       exit: size * size - 1,
       passages: carve(size, random),
+      ...(version === BRANCHING_MAZE_VERSION ? {version} : {}),
     }
-    const distance = Math.abs(solveMaze(maze).length - 1 - target)
+    const route = solveMaze(maze)
+    if (version === BRANCHING_MAZE_VERSION && !hasEnoughDecisions(maze, route))
+      continue
+    const distance = Math.abs(route.length - 1 - target)
     if (distance < bestDistance) {
       best = maze
       bestDistance = distance
     }
-    if (distance <= 4) break
+    if (distance <= 4) return maze
   }
-  if (!best) throw new Error('Maze generation failed.')
   return best
 }

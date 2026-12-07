@@ -3,10 +3,10 @@ import {createHash} from 'node:crypto'
 import {test} from 'node:test'
 import {routeLog} from '../test/route-log.ts'
 import {DAY_MS, utcDate} from './api.ts'
-import {exits, generateMaze, isDate, move} from './maze.ts'
+import {exits, generateMaze, isDate, move, solveMaze} from './maze.ts'
 import {MAX_LOG_LENGTH, MAX_TIME_MS, replayRun, traceMove} from './replay.ts'
 
-test('maze version 1 matches the POC and keeps its UTC weekday sizes', () => {
+test('maze version 1 matches the POC and remains the default through December 7', () => {
   assert.equal(isDate('2024-02-29'), true)
   assert.equal(isDate('2026-02-29'), false)
   assert.throws(() => generateMaze('bad'), /Invalid puzzle date/)
@@ -22,18 +22,40 @@ test('maze version 1 matches the POC and keeps its UTC weekday sizes', () => {
     'abf64a83fc8bb79e66dcf81470762964e78daeaa6ca4ee67f006e3034e33759a',
   ]
   const monday = Date.parse('2026-12-07')
-  for (let index = 0; index < 84; index++) {
+  for (const [index, expected] of weeklyHashes.entries()) {
     const date = utcDate(monday + index * DAY_MS)
+    const maze = generateMaze(date, 1)
+    assert.equal(maze.size, 9 + 2 * index)
+    assert.equal(
+      createHash('sha256').update(JSON.stringify(maze.passages)).digest('hex'),
+      expected,
+      date,
+    )
+  }
+  const legacyMazes = {
+    '2026-12-06':
+      'f248933da006c00f18ee1af7a4baf60db7a59594c2f233e37509bd0adbdeef2c',
+    '2026-12-07':
+      '3c32f34fea729e5c930a8ef0db5f4d162fe6e067c01c9445ca2329fdb8c68e83',
+  }
+  for (const [date, expected] of Object.entries(legacyMazes)) {
     const maze = generateMaze(date)
-    assert.equal(maze.size, 9 + 2 * (index % 7))
-    assert.deepEqual(maze, generateMaze(date))
-    const expected = weeklyHashes[index]
-    if (expected) {
-      const hash = createHash('sha256')
-        .update(JSON.stringify(maze.passages))
-        .digest('hex')
-      assert.equal(hash, expected, date)
-    }
+    assert.equal(
+      createHash('sha256').update(JSON.stringify(maze)).digest('hex'),
+      expected,
+      date,
+    )
+  }
+})
+
+test('new daily mazes are deterministic trees with decisions and nearby dead ends', () => {
+  const first = Date.parse('2026-12-08')
+  for (let index = 0; index < 84; index++) {
+    const date = utcDate(first + index * DAY_MS)
+    const maze = generateMaze(date)
+    assert.equal(maze.size, 9 + 2 * ((index + 1) % 7))
+    assert.equal(maze.version, 2)
+    assert.deepEqual(maze, generateMaze(date, 2), date)
 
     const connected = new Set([maze.start])
     for (const cell of connected) {
@@ -49,7 +71,25 @@ test('maze version 1 matches the POC and keeps its UTC weekday sizes', () => {
       2 * (connected.size - 1),
     )
     const {log, timeMs} = routeLog(maze, 120)
-    assert.equal(replayRun(maze, log).timeMs, timeMs)
+    const replay = replayRun(maze, log)
+    assert.equal(replay.timeMs, timeMs)
+    assert.ok(replay.segments.length >= Math.floor((2 * maze.size) / 3), date)
+
+    const route = new Set(solveMaze(maze))
+    const forks = replay.segments.slice(1).filter(({path: [junction]}) =>
+      exits(maze, junction).some(direction => {
+        if (route.has(move(maze, junction, direction))) return false
+        const branch = traceMove(maze, junction, direction)
+        assert.ok(branch)
+        const steps = branch.path.length - 1
+        return (
+          steps >= 2 &&
+          steps <= 6 &&
+          exits(maze, branch.destination).length === 1
+        )
+      }),
+    )
+    assert.ok(forks.length >= Math.floor((maze.size - 1) / 4), date)
   }
 })
 

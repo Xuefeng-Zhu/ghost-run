@@ -1,7 +1,8 @@
-import {directionBetween, exits, type Maze, move} from './maze.ts'
+import {type Maze, type Path, traceMove} from './maze.ts'
+
+export {type Path, traceMove} from './maze.ts'
 
 export type Input = {at: number; direction: number}
-export type Path = [number, number, ...number[]]
 export type Segment = {at: number; end: number; path: Path}
 
 export const COUNTDOWN = [1000, 1000, 1000, 420] as const
@@ -11,25 +12,6 @@ export const COUNTDOWN_MS = COUNTDOWN.reduce<number>(
 )
 export const MAX_LOG_LENGTH = 50_000
 export const MAX_TIME_MS = 60 * 60 * 1000
-
-// A turn follows the corridor, including bends, until the next decision point.
-export function traceMove(maze: Maze, start: number, direction: number) {
-  let current = move(maze, start, direction)
-  if (current < 0) return null
-  let previous = start
-  const path: Path = [start, current]
-  while (current !== maze.exit && current !== maze.start) {
-    const back = directionBetween(maze.size, current, previous)
-    const [onward, alternative] = exits(maze, current).filter(
-      option => option !== back,
-    )
-    if (onward === undefined || alternative !== undefined) break
-    previous = current
-    current = move(maze, current, onward)
-    path.push(current)
-  }
-  return {path, destination: current}
-}
 
 export function moveDuration(path: number[]) {
   return Math.min(520, (path.length - 1) * 66)

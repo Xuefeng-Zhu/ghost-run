@@ -19,7 +19,7 @@ import {
 import {generateMaze} from '../shared/maze.ts'
 import {COUNTDOWN_MS, MAX_TIME_MS, replayRun} from '../shared/replay.ts'
 
-type Puzzle = {date: string; version: number}
+export type Puzzle = {date: string; version: number}
 type Opponent = Omit<Ghost, 'id' | 'log'>
 type Session = {
   id: string

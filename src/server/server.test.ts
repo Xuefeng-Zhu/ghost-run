@@ -13,7 +13,7 @@ import {
   type StartedRun,
   type Today,
 } from '../shared/api.ts'
-import {generateMaze, MAZE_VERSION} from '../shared/maze.ts'
+import {generateMaze} from '../shared/maze.ts'
 import {COUNTDOWN_MS} from '../shared/replay.ts'
 import {routeLog} from '../test/route-log.ts'
 import {puzzleKey} from './db.ts'
@@ -247,11 +247,8 @@ beforeEach(() => {
   synchronizeCommits = false
   releaseCommit = undefined
   commentMode = 'user'
-  write(puzzleKey(postId), JSON.stringify({date, version: MAZE_VERSION}))
-  write(
-    puzzleKey(olderPost),
-    JSON.stringify({date: '2026-12-06', version: MAZE_VERSION}),
-  )
+  write(puzzleKey(postId), JSON.stringify({date, version: 1}))
+  write(puzzleKey(olderPost), JSON.stringify({date: '2026-12-06', version: 1}))
 })
 
 afterEach(() => mock.timers.reset())
@@ -515,6 +512,10 @@ test('install, mod menu and midnight cron share publication and save each post d
   const second = published[1]
   assert.ok(second)
   assert.equal(second.title, 'Ghost Run #2 — Tue Dec 8, 11×11')
+  assert.deepEqual(second.postData, {
+    ghostRunDate: '2026-12-08',
+    mazeVersion: 2,
+  })
   assert.deepEqual(await json(request(Endpoint.Next, {post: first.id})), {
     url: second.url,
   })
@@ -522,9 +523,14 @@ test('install, mod menu and midnight cron share publication and save each post d
     (await json<Preview>(request(Endpoint.Preview, {post: first.id}))).date,
     date,
   )
-  assert.equal(
-    (await json<Preview>(request(Endpoint.Preview, {post: second.id}))).date,
-    '2026-12-08',
+  const preview = await json<Preview>(
+    request(Endpoint.Preview, {post: second.id}),
+  )
+  assert.equal(preview.date, '2026-12-08')
+  assert.equal(preview.version, 2)
+  assert.deepEqual(
+    (await json<Today>(request(Endpoint.Today, {post: second.id}))).maze,
+    generateMaze(preview.date),
   )
 })
 
