@@ -3,7 +3,15 @@ import {createHash} from 'node:crypto'
 import {test} from 'node:test'
 import {routeLog} from '../test/route-log.ts'
 import {DAY_MS, utcDate} from './api.ts'
-import {exits, generateMaze, isDate, move, solveMaze} from './maze.ts'
+import {
+  BRANCHING_MAZE_VERSION,
+  exits,
+  generateMaze,
+  isDate,
+  type Maze,
+  move,
+  solveMaze,
+} from './maze.ts'
 import {MAX_LOG_LENGTH, MAX_TIME_MS, replayRun, traceMove} from './replay.ts'
 
 test('maze version 1 matches the POC and remains the default through December 7', () => {
@@ -48,23 +56,29 @@ test('maze version 1 matches the POC and remains the default through December 7'
   }
 })
 
-test('daily and training mazes are deterministic trees with decisions and nearby dead ends', () => {
+test('120 daily mazes and a week of training mazes meet the difficulty floors', () => {
   const first = Date.parse('2026-12-08')
   const cases = [
-    ...Array.from({length: 84}, (_, index) => ({index, salt: undefined})),
+    ...Array.from({length: 120}, (_, index) => ({index, salt: undefined})),
     ...Array.from({length: 7}, (_, index) => ({index, salt: 'training-test'})),
   ]
+  const dailyDurations: number[] = []
+  const minInputs = [9, 11, 12, 15, 17, 18, 21]
+  const minForks = [3, 3, 4, 5, 5, 6, 7]
   for (const {index, salt} of cases) {
     const date = utcDate(first + index * DAY_MS)
-    const maze = generateMaze(date, 2, salt)
-    assert.equal(maze.size, 9 + 2 * ((index + 1) % 7))
-    assert.equal(maze.version, 2)
-    assert.deepEqual(maze, generateMaze(date, 2, salt), date)
+    const startedAt = performance.now()
+    const maze = generateMaze(date, undefined, salt)
+    if (!salt) dailyDurations.push(performance.now() - startedAt)
+    const day = (index + 1) % 7
+    assert.equal(maze.size, 9 + 2 * day)
+    assert.equal(maze.version, BRANCHING_MAZE_VERSION)
+    assert.deepEqual(maze, generateMaze(date, undefined, salt), date)
     if (salt) {
       assert.notDeepEqual(maze.passages, generateMaze(date).passages, date)
       assert.notDeepEqual(
         maze.passages,
-        generateMaze(date, 2, 'another-attempt').passages,
+        generateMaze(date, undefined, 'another-attempt').passages,
         date,
       )
     }
@@ -91,7 +105,9 @@ test('daily and training mazes are deterministic trees with decisions and nearby
       (route.length - 1) * 66 + replay.segments.length * 120,
       date,
     )
-    assert.ok(replay.segments.length >= Math.floor((2 * maze.size) / 3), date)
+    const inputFloor = minInputs[day]
+    assert.ok(inputFloor !== undefined)
+    assert.ok(replay.segments.length >= inputFloor, date)
 
     const routeCells = new Set(route)
     const forks = replay.segments.slice(1).filter(({path: [junction]}) =>
@@ -107,8 +123,15 @@ test('daily and training mazes are deterministic trees with decisions and nearby
         )
       }),
     )
-    assert.ok(forks.length >= Math.floor((maze.size - 1) / 4), date)
+    const forkFloor = minForks[day]
+    assert.ok(forkFloor !== undefined)
+    assert.ok(forks.length >= forkFloor, date)
   }
+  const median = dailyDurations.toSorted((a, b) => a - b)[60]
+  assert.ok(
+    median !== undefined && median < 50,
+    `Median generation: ${median} ms`,
+  )
 })
 
 test('an archived two-input replay keeps its original capped timing', () => {
@@ -122,16 +145,23 @@ test('an archived two-input replay keeps its original capped timing', () => {
 })
 
 test('new replays charge the full cost of a long detour in both directions', () => {
-  const maze = generateMaze('2026-12-14')
+  // Use a stable layout so the timing fixture survives changes to v2 generation.
+  const maze: Maze = {
+    ...generateMaze('2026-12-17', 1),
+    version: BRANCHING_MAZE_VERSION,
+  }
   const {timeMs: best} = routeLog(maze)
-  // This log takes a ten-cell dead end from the first junction and returns.
-  const {segments, timeMs} = replayRun(maze, '1.3vf.21f.21d.m0.21e.m2.td.te')
+  // This log takes a ten-cell dead end and returns.
+  const {segments, timeMs} = replayRun(
+    maze,
+    '1.21d.21d.21e.4a1.10o.21c.m0.21e.181.1u2',
+  )
   assert.equal(timeMs, best + 2 * 10 * 66)
   for (const {at, end, path} of segments)
     assert.equal(end - at, (path.length - 1) * 66)
 
   // The first glide exceeds the old cap, so a second input at 520 ms overlaps.
-  assert.throws(() => replayRun(maze, '1.1lv'), /Invalid move timing/)
+  assert.throws(() => replayRun(maze, '1.1lt'), /Invalid move timing/)
 })
 
 test('replay rejects walls, overlapping glides, incomplete runs, trailing moves and timeouts', () => {
