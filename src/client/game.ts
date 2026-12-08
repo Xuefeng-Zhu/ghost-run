@@ -533,6 +533,7 @@ async function startRace(mode: Mode) {
     timeWithUnit(timer, 0)
     steerHint.textContent = [
       touch.matches ? 'Swipe to move' : 'Use arrow keys or swipe',
+      'One press slides to the next junction',
       quirk?.kind === 'mirror' ? 'Left and right reversed' : '',
     ]
       .filter(Boolean)
