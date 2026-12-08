@@ -4,6 +4,7 @@ import {ELEMENT_INFO, elementKinds} from '../shared/elements.ts'
 import {createBoard} from './board.ts'
 import {element} from './dom.ts'
 import {getPreview} from './fetch.ts'
+import {dailyQuirk} from './quirks.ts'
 
 const start = element('start-btn', HTMLButtonElement)
 const canvas = element('splash-maze', HTMLCanvasElement)
@@ -37,6 +38,10 @@ async function refresh() {
       : []
     elements.hidden = !names.length
     elements.textContent = `${preview.date === utcDate() ? 'Today' : 'Path elements'}: ${names.join(', ')}`
+    const quirk = dailyQuirk(preview.date)
+    const quirkLegend = element('splash-quirk')
+    quirkLegend.hidden = !quirk
+    quirkLegend.textContent = quirk ? `${quirk.title} · ${quirk.help}` : ''
     runners.textContent = String(preview.total)
     best.textContent =
       preview.bestTimeMs === null ? '—' : `${timeText(preview.bestTimeMs)}s`

@@ -6,6 +6,7 @@ import {
   segmentArrival,
   segmentProgress,
 } from '../shared/replay.ts'
+import type {DailyQuirk} from './quirks.ts'
 
 type Point = {x: number; y: number}
 type TrailPoint = Point & {at: number; warp?: boolean}
@@ -36,6 +37,9 @@ const GHOST_COLORS = [
 ] as const
 const PLAYER_COLOR = '#deff83'
 const TRAIL_MS = 1050
+const FOG_RADIUS = 3.25
+const LIGHT_RADIUS = 2
+const DARK = '#0d0b16'
 
 export function ghostColor(ghost: GhostLabel, index: number) {
   return ghost.personal
@@ -118,14 +122,25 @@ function canvasContext(canvas: HTMLCanvasElement) {
 export function createBoard(
   canvas: HTMLCanvasElement,
   maze: Maze,
-  {preview = false, showPlayer = true} = {},
+  {
+    preview = false,
+    crop = preview,
+    showPlayer = true,
+    quirk,
+  }: {
+    preview?: boolean
+    crop?: boolean
+    showPlayer?: boolean
+    quirk?: DailyQuirk
+  } = {},
 ) {
   const ctx = canvasContext(canvas)
   const backdrop = document.createElement('canvas')
   const bg = canvasContext(backdrop)
-  const viewCells = preview ? Math.min(5, maze.size) : maze.size
+  const viewCells = crop ? Math.min(5, maze.size) : maze.size
   const origin = maze.size - viewCells
   const inset = preview ? 2 : 10
+  const fog = quirk?.kind === 'fog' ? new Uint8Array(maze.size ** 2) : undefined
   let width = 0
   let scale = 1
   let cell = 1
@@ -226,9 +241,48 @@ export function createBoard(
     bg.strokeStyle = '#897aad'
     bg.lineWidth = preview ? 0.8 : 1.2
     bg.stroke()
+  }
 
-    if (!preview) marker(bg, maze.start, false)
-    marker(bg, maze.exit, true)
+  function paintFog(cells: Uint8Array, player: Point) {
+    ctx.fillStyle = DARK
+    ctx.fillRect(0, 0, width, width)
+    for (const [index, state] of cells.entries()) {
+      const {x, y} = gridPoint(maze, index)
+      cells[index] =
+        Math.hypot(player.x - x, player.y - y) <= FOG_RADIUS
+          ? 2
+          : Number(state > 0)
+    }
+    // Include lit cells in the dim pass so the edge between the two has no gaps.
+    for (const threshold of [1, 2]) {
+      ctx.save()
+      ctx.beginPath()
+      for (const [index, state] of cells.entries()) {
+        if (state < threshold) continue
+        const {x, y} = coordinates(gridPoint(maze, index))
+        ctx.rect(x - cell / 2, y - cell / 2, cell, cell)
+      }
+      ctx.clip()
+      ctx.globalAlpha = threshold === 1 ? 0.32 : 1
+      ctx.drawImage(backdrop, 0, 0, width, width)
+      ctx.restore()
+    }
+  }
+
+  function paintLight(player: Point) {
+    const {x, y} = coordinates(player)
+    const shade = ctx.createRadialGradient(
+      x,
+      y,
+      cell * 0.55,
+      x,
+      y,
+      cell * LIGHT_RADIUS,
+    )
+    shade.addColorStop(0, '#0d0b1600')
+    shade.addColorStop(1, DARK)
+    ctx.fillStyle = shade
+    ctx.fillRect(0, 0, width, width)
   }
 
   function drawTrail(
@@ -349,7 +403,7 @@ export function createBoard(
           ctx.stroke()
         }
       } else {
-        ctx.globalAlpha = 0.62
+        ctx.globalAlpha *= 0.62
         ctx.fillRect(-0.64, -0.64, 0.21, 1.28)
       }
     } else {
@@ -453,6 +507,15 @@ export function createBoard(
       ctx.fill()
     }
     ctx.restore()
+  }
+
+  function paintGhostGlow({x, y}: Point, color: string) {
+    const r = Math.min(12, cell * 0.65)
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, r)
+    glow.addColorStop(0, `${color}a0`)
+    glow.addColorStop(1, `${color}00`)
+    ctx.fillStyle = glow
+    ctx.fillRect(x - r, y - r, r * 2, r * 2)
   }
 
   function drawLabels(
@@ -566,13 +629,30 @@ export function createBoard(
     const {time, segments, ghosts, bump, burst, finishAge, reduced, guide} =
       frame
     ctx.setTransform(scale, 0, 0, scale, 0, 0)
-    ctx.drawImage(backdrop, 0, 0, width, width)
     const playerTrail = trailAt(maze, segments, time)
+    const {position, points, warps} = playerTrail
+    const fogCells = finishAge === undefined ? fog : undefined
+    const lightsOut = finishAge === undefined && quirk?.kind === 'lightsOut'
+    if (fogCells) paintFog(fogCells, position)
+    else ctx.drawImage(backdrop, 0, 0, width, width)
+    if (!crop) marker(ctx, maze.start, false)
+    marker(ctx, maze.exit, true)
+    if (lightsOut) paintLight(position)
+
     for (const {index, tile} of tiles) {
-      if (!playerTrail.collected.has(index))
-        paintTile(index, tile, reduced ? 0 : time, playerTrail.key)
+      if (playerTrail.collected.has(index)) continue
+      const fogState = fogCells?.[index]
+      if (fogState === 0) continue
+      const point = gridPoint(maze, index)
+      if (lightsOut) {
+        const distance = Math.hypot(point.x - position.x, point.y - position.y)
+        ctx.globalAlpha = Math.max(0.24, 1 - distance / LIGHT_RADIUS)
+      } else if (fogState === 1) ctx.globalAlpha = 0.32
+      paintTile(index, tile, reduced ? 0 : time, playerTrail.key)
+      ctx.globalAlpha = 1
     }
     const visibleGhosts: VisibleGhost[] = []
+    const distantGhosts: VisibleGhost[] = []
     for (const [index, ghost] of ghosts.entries()) {
       if (
         time < (ghost.segments[0]?.at ?? 0) ||
@@ -581,18 +661,27 @@ export function createBoard(
         continue
       const {position, points, warps} = trailAt(maze, ghost.segments, time)
       const color = ghostColor(ghost, index)
-      if (!reduced) {
+      if (!reduced && !fogCells && !lightsOut) {
         drawTrail(points, time, color, false)
         paintWarps(warps, time, color)
       }
-      if (time < ghost.elapsedMs)
-        visibleGhosts.push({ghost, point: coordinates(position), color})
+      if (time < ghost.elapsedMs) {
+        const distance = Math.hypot(
+          position.x - playerTrail.position.x,
+          position.y - playerTrail.position.y,
+        )
+        const distant =
+          (fogCells && distance > FOG_RADIUS) ||
+          (lightsOut && distance > LIGHT_RADIUS)
+        const ghostsInRange = distant ? distantGhosts : visibleGhosts
+        ghostsInRange.push({ghost, point: coordinates(position), color})
+      }
     }
 
-    const {position, points, warps} = playerTrail
-    if (!reduced || preview) drawTrail(points, time, PLAYER_COLOR, true)
-    if (!reduced)
+    if (!reduced && !lightsOut) drawTrail(points, time, PLAYER_COLOR, true)
+    if (!reduced && !lightsOut)
       paintWarps(warps, time + Math.max(0, finishAge ?? 0), '#e4c8ff')
+    for (const {point, color} of distantGhosts) paintGhostGlow(point, color)
     for (const {point, color} of visibleGhosts) paintGhost(point, color)
     const player = coordinates(position)
     if (!reduced && bump && time - bump.at < 145) {

@@ -39,11 +39,13 @@ import {
   postResult,
   submitResult,
 } from './fetch.ts'
+import {type DailyQuirk, dailyQuirk, quirkDirection} from './quirks.ts'
 import {createSound} from './sound.ts'
 
 type Race = {
   attemptId: string
   maze: Maze
+  quirk?: DailyQuirk
   mode: Mode
   guest: boolean
   ghosts: RacingGhost[]
@@ -238,10 +240,13 @@ function ghostList(element: HTMLElement, ghosts: GhostLabel[]) {
   )
 }
 
-function showHint(maze: Maze, inRace: boolean) {
+function showHint(maze: Maze, inRace: boolean, quirk?: DailyQuirk) {
   const direction = exits(maze, maze.start)[0]
-  hint.hidden = hasSteered
-  hint.dataset.arrow = direction === undefined ? '' : (arrows[direction] ?? '')
+  hint.hidden = hasSteered && quirk?.kind !== 'mirror'
+  hint.dataset.arrow =
+    direction === undefined
+      ? ''
+      : (arrows[quirkDirection(direction, quirk)] ?? '')
   hint.textContent = inRace ? (touch.matches ? 'Swipe' : 'Press') : 'Start here'
 }
 
@@ -269,11 +274,11 @@ function showElementLegend(kinds: Today['elementKinds'], training = false) {
   )
 }
 
-function showBoard(maze: Maze | null) {
+function showBoard(maze: Maze | null, quirk?: DailyQuirk) {
   board?.disconnect()
   canvas.hidden = !maze
   mazeLock.hidden = Boolean(maze)
-  board = maze ? createBoard(canvas, maze) : undefined
+  board = maze ? createBoard(canvas, maze, {quirk}) : undefined
 }
 
 function present(
@@ -358,8 +363,12 @@ function present(
     trainingLegend ? elementKinds(data.date) : data.elementKinds,
     trainingLegend,
   )
-  showBoard(data.maze)
-  if (data.maze) showHint(data.maze, false)
+  const quirk = dailyQuirk(data.date)
+  const quirkLegend = element('lobby-quirk')
+  quirkLegend.hidden = !quirk
+  quirkLegend.textContent = quirk ? `${quirk.title} · ${quirk.help}` : ''
+  showBoard(data.maze, quirk)
+  if (data.maze) showHint(data.maze, false, quirk)
   nextMazeClock()
   if (focus) element('title').focus({preventScroll: true})
 }
@@ -472,9 +481,11 @@ async function startRace(mode: Mode) {
       ...ghost,
       ...replayRun(maze, ghost.log),
     }))
+    const quirk = dailyQuirk(today.date)
     race = {
       attemptId,
       maze,
+      quirk,
       mode,
       guest,
       ghosts,
@@ -516,8 +527,18 @@ async function startRace(mode: Mode) {
     element('steer-hint').textContent = touch.matches
       ? 'Swipe or tap arrows'
       : 'Swipe or use arrow keys'
+    element('race-legend').textContent =
+      quirk?.help ?? 'Glide to the next junction.'
+    controls[1]?.setAttribute(
+      'aria-label',
+      quirk?.kind === 'mirror' ? 'Right arrow, moves left' : 'Move right',
+    )
+    controls[3]?.setAttribute(
+      'aria-label',
+      quirk?.kind === 'mirror' ? 'Left arrow, moves right' : 'Move left',
+    )
     setCue(countdown[0])
-    showBoard(maze)
+    showBoard(maze, quirk)
     canvas.focus({preventScroll: true})
     race.animation = requestAnimationFrame(tick)
   } catch (error) {
@@ -551,7 +572,7 @@ function advanceCountdown(race: Race, now: number) {
   element('race-status').textContent = 'Race started'
   race.startsAt = performance.now()
   setDirectionControls(false)
-  showHint(race.maze, true)
+  showHint(race.maze, true, race.quirk)
   sound.play('go')
   vibrate(9)
 }
@@ -567,9 +588,9 @@ function playMove(race: Race, direction: number, at: number) {
     return
   }
 
+  hint.hidden = true
   if (!hasSteered) {
     hasSteered = true
-    hint.hidden = true
     try {
       localStorage.setItem('ghost-run:steered', 'true')
     } catch {}
@@ -590,7 +611,7 @@ function flushQueued(race: Race, at: number) {
   playMove(race, direction, end)
 }
 
-function steer(direction: number) {
+function steer(input: number) {
   if (
     !race ||
     race.finishedAt !== undefined ||
@@ -602,15 +623,16 @@ function steer(direction: number) {
   if (at >= MAX_TIME_MS) return
 
   for (const control of controls)
-    control.classList.toggle('pressed', control === controls[direction])
+    control.classList.toggle('pressed', control === controls[input])
   clearTimeout(pressedTimer)
   pressedTimer = setTimeout(
-    () => controls[direction]?.classList.remove('pressed'),
+    () => controls[input]?.classList.remove('pressed'),
     130,
   )
 
   flushQueued(race, at)
   if (race.runner.cell === race.maze.exit) return
+  const direction = quirkDirection(input, race.quirk)
   if (at < (race.segments.at(-1)?.end ?? 0)) {
     race.queued = direction
   } else {
@@ -899,7 +921,7 @@ function showResult(
     replayBoard = createBoard(
       element('finish-replay', HTMLCanvasElement),
       maze,
-      {preview: true},
+      {preview: true, crop: false},
     )
     replayBoard.draw({
       time: finishReplay.elapsedMs,
