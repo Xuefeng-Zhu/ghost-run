@@ -1025,8 +1025,11 @@ button:disabled {
     grid-area: 4 / 1;
     align-self: end;
   }
-  [data-screen='home'] .notice {
+  [data-screen='home'] .element-legend {
     grid-area: 5 / 1;
+  }
+  [data-screen='home'] .notice {
+    grid-area: 6 / 1;
   }
   [data-screen='race'] .race-hud {
     grid-area: 2 / 1;
@@ -1038,8 +1041,11 @@ button:disabled {
     align-content: center;
     row-gap: 9px;
   }
-  [data-screen='race'] .notice {
+  [data-screen='race'] .element-legend {
     grid-area: 4 / 1;
+  }
+  [data-screen='race'] .notice {
+    grid-area: 5 / 1;
   }
   .game[data-screen='result'] {
     width: min(100%, 660px);
@@ -1133,4 +1139,45 @@ button:disabled {
 }
 #retry {
   align-self: center;
+}
+
+.element-legend {
+  flex: none;
+  color: var(--muted);
+  font: 600 11px / 1.45 var(--mono);
+}
+
+.element-legend summary {
+  width: fit-content;
+  padding: 5px 0;
+  cursor: pointer;
+  color: var(--violet);
+}
+
+.element-legend ul {
+  list-style: none;
+  margin: 0;
+  padding: 4px 8px 7px;
+  border-left: 1px solid var(--line);
+}
+
+.element-legend li span {
+  display: inline-block;
+  width: 1.6em;
+}
+
+.element-legend strong {
+  color: var(--text);
+}
+
+.race-clock {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.race-bonus {
+  white-space: nowrap;
+  color: #ffdc7c;
+  font: 600 10px / 1.2 var(--mono);
 }

@@ -15,6 +15,7 @@ import {
 } from '../shared/api.ts'
 import {
   BRANCHING_MAZE_VERSION,
+  ELEMENTS_MAZE_VERSION,
   generateMaze,
   solveMaze,
 } from '../shared/maze.ts'
@@ -367,7 +368,7 @@ test('ranked claim is exclusive, replay time is authoritative, and a finish can 
   )
   const trainingMaze = generateMaze(
     date,
-    BRANCHING_MAZE_VERSION,
+    ELEMENTS_MAZE_VERSION,
     'training-fixture',
   )
   assert.equal(
@@ -432,6 +433,50 @@ test('new ranked runs and their ghosts use the full per-cell timing', async () =
   assert.equal(replayRun(maze, ghost.log).timeMs, expected)
 })
 
+test('v3 ranked validation separates elapsed time from the orb-adjusted ghost score', async () => {
+  const date = '2026-12-15'
+  mock.timers.setTime(Date.parse(date))
+  write(
+    puzzleKey(postId),
+    JSON.stringify({date, version: ELEMENTS_MAZE_VERSION}),
+  )
+  const preview = await json<Preview>(request(Endpoint.Preview))
+  assert.equal(preview.version, ELEMENTS_MAZE_VERSION)
+  assert.ok(preview.maze.elements)
+  const lobby = await json<Today>(request(Endpoint.Today))
+  assert.deepEqual(lobby.elementKinds, ['portal', 'boost', 'orb'])
+  assert.equal(lobby.maze, null)
+
+  const {attemptId, maze} = await start('ranked')
+  const {log, timeMs, elapsedMs} = routeLog(maze)
+  assert.equal(elapsedMs - timeMs, 300)
+  assert.notDeepEqual(preview.maze.passages, maze.passages)
+  mock.timers.tick(COUNTDOWN_MS + elapsedMs - 1)
+  const early = await request(Endpoint.Finish, {
+    payload: {attemptId, mode: 'ranked', log},
+  })
+  assert.equal(early.status, 422)
+  assert.deepEqual(await early.json(), {
+    error: 'The replay is longer than the elapsed run.',
+  })
+
+  mock.timers.tick(1)
+  assert.equal((await finish(attemptId, 'ranked', log)).timeMs, timeMs)
+  const next = await start('ranked', {user: 'bob'})
+  assert.deepEqual(next.maze, maze)
+  const [ghost] = next.opponents
+  assert.ok(ghost)
+  assert.equal(ghost.timeMs, timeMs)
+  const playback = replayRun(next.maze, ghost.log)
+  assert.equal(playback.elapsedMs, elapsedMs)
+  assert.deepEqual(playback.segments, replayRun(maze, log).segments)
+  assert.ok(
+    playback.segments.some(segment =>
+      segment.arrivals?.some(arrival => arrival.effect === 'portal'),
+    ),
+  )
+})
+
 test('concurrent ranked finishes keep stable ranks, with tied times sharing a place', async () => {
   const [alice, bob, carol] = await Promise.all([
     start('ranked'),
@@ -482,16 +527,16 @@ test('signed-in practice uses a fresh solo training maze before ranked', async (
 
   const first = await start('practice')
   assert.equal(first.training, true)
-  assert.equal(first.maze.version, BRANCHING_MAZE_VERSION)
+  assert.equal(first.maze.version, ELEMENTS_MAZE_VERSION)
   assert.deepEqual(
     first.maze,
-    generateMaze(date, BRANCHING_MAZE_VERSION, first.attemptId),
+    generateMaze(date, ELEMENTS_MAZE_VERSION, first.attemptId),
   )
   assert.equal(first.maze.size, maze.size)
   assert.notDeepEqual(first.maze.passages, maze.passages)
   assert.deepEqual(first.opponents, [])
   const practice = routeLog(first.maze)
-  mock.timers.tick(COUNTDOWN_MS + practice.timeMs)
+  mock.timers.tick(COUNTDOWN_MS + practice.elapsedMs)
   const result = await finish(first.attemptId, 'practice', practice.log)
   assert.equal(result.training, true)
   assert.equal(result.timeMs, practice.timeMs)
@@ -512,7 +557,7 @@ test('signed-in practice uses a fresh solo training maze before ranked', async (
   assert.notEqual(second.attemptId, first.attemptId)
   assert.deepEqual(
     second.maze,
-    generateMaze(date, BRANCHING_MAZE_VERSION, second.attemptId),
+    generateMaze(date, ELEMENTS_MAZE_VERSION, second.attemptId),
   )
   assert.notDeepEqual(second.maze.passages, first.maze.passages)
   assert.deepEqual(second.opponents, [])
@@ -548,12 +593,12 @@ test('signed-in practice keeps using fresh solo training mazes after a ranked fi
   assert.equal(first.training, true)
   assert.deepEqual(
     first.maze,
-    generateMaze(date, BRANCHING_MAZE_VERSION, first.attemptId),
+    generateMaze(date, ELEMENTS_MAZE_VERSION, first.attemptId),
   )
   assert.notDeepEqual(first.maze.passages, maze.passages)
   assert.deepEqual(first.opponents, [])
   const practice = routeLog(first.maze)
-  mock.timers.tick(COUNTDOWN_MS + practice.timeMs)
+  mock.timers.tick(COUNTDOWN_MS + practice.elapsedMs)
   const result = await finish(first.attemptId, 'practice', practice.log)
   assert.equal(result.training, true)
   assert.equal(result.timeMs, practice.timeMs)
@@ -566,7 +611,7 @@ test('signed-in practice keeps using fresh solo training mazes after a ranked fi
   assert.notEqual(second.attemptId, first.attemptId)
   assert.deepEqual(
     second.maze,
-    generateMaze(date, BRANCHING_MAZE_VERSION, second.attemptId),
+    generateMaze(date, ELEMENTS_MAZE_VERSION, second.attemptId),
   )
   assert.notDeepEqual(second.maze.passages, first.maze.passages)
   assert.deepEqual(second.opponents, [])
@@ -598,22 +643,25 @@ test('leaving ranked keeps practice on training mazes', async () => {
   assert.equal((await start('practice')).training, true)
 })
 
-test('an existing training session without a stored version can still finish', async () => {
-  const attemptId = '00000000-0000-0000-0000-000000000000'
-  write(
-    `session:${postId}:${ids.alice}:${attemptId}`,
-    JSON.stringify({
-      id: attemptId,
-      startedAt: Date.now(),
-      opponents: [],
-      training: true,
-    }),
-  )
-  const {log, timeMs} = routeLog(generateMaze(date, 1, attemptId))
-  mock.timers.tick(COUNTDOWN_MS + timeMs)
-  const result = await finish(attemptId, 'practice', log)
-  assert.equal(result.training, true)
-  assert.equal(result.timeMs, timeMs)
+test('training sessions started under either earlier version can still finish', async () => {
+  for (const version of [undefined, BRANCHING_MAZE_VERSION]) {
+    const attemptId = `00000000-0000-0000-0000-00000000000${version ?? 1}`
+    write(
+      `session:${postId}:${ids.alice}:${attemptId}`,
+      JSON.stringify({
+        id: attemptId,
+        startedAt: Date.now(),
+        opponents: [],
+        training: true,
+        trainingVersion: version,
+      }),
+    )
+    const {log, timeMs} = routeLog(generateMaze(date, version ?? 1, attemptId))
+    mock.timers.tick(COUNTDOWN_MS + timeMs)
+    const result = await finish(attemptId, 'practice', log)
+    assert.equal(result.training, true)
+    assert.equal(result.timeMs, timeMs)
+  }
 })
 
 test('practice keeps its starting maze across midnight and archived mazes remain playable', async () => {
@@ -625,8 +673,8 @@ test('practice keeps its starting maze across midnight and archived mazes remain
   mock.timers.setTime(Date.parse(date) + DAY_MS - 1000)
   const run = await start('practice')
   assert.equal(run.training, true)
-  const {log, timeMs} = routeLog(run.maze)
-  mock.timers.tick(COUNTDOWN_MS + timeMs)
+  const {log, timeMs, elapsedMs} = routeLog(run.maze)
+  mock.timers.tick(COUNTDOWN_MS + elapsedMs)
   assert.equal((await finish(run.attemptId, 'practice', log)).timeMs, timeMs)
   const archive = await start('practice')
   assert.equal(archive.training, false)
@@ -724,6 +772,18 @@ test('install, mod menu and midnight cron share publication and save each post d
     null,
   )
   assert.deepEqual(preview.maze, generateMaze(preview.date, 2, 'preview'))
+
+  mock.timers.tick(DAY_MS)
+  await json(request(Endpoint.OnDailyPost, {payload: {name: 'daily-post'}}))
+  const third = published[2]
+  assert.ok(third)
+  assert.equal(third.title, 'Ghost Run #3 — Wed Dec 9, 13×13')
+  assert.deepEqual(third.postData, {ghostRunDate: '2026-12-09', mazeVersion: 3})
+  const v3Preview = await json<Preview>(
+    request(Endpoint.Preview, {post: third.id}),
+  )
+  assert.deepEqual(v3Preview.maze, generateMaze('2026-12-09', 3, 'preview'))
+  assert.ok(v3Preview.maze.elements)
 })
 
 test('an ambiguous publication is reconciled before submitting another post', async t => {
@@ -748,8 +808,8 @@ test('an ambiguous publication is reconciled before submitting another post', as
 test('share posts the verified spoiler-free result once and supports copy fallback', async t => {
   t.mock.method(console, 'error', () => {})
   const practice = await start('practice')
-  const {log, timeMs} = routeLog(practice.maze)
-  mock.timers.tick(COUNTDOWN_MS + timeMs)
+  const {log, elapsedMs} = routeLog(practice.maze)
+  mock.timers.tick(COUNTDOWN_MS + elapsedMs)
   await finish(practice.attemptId, 'practice', log)
   const payload = {
     mode: 'practice',

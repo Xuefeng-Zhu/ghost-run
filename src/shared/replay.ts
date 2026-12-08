@@ -1,9 +1,9 @@
-import {type Maze, type Path, traceMove} from './maze.ts'
+import type {Maze} from './maze.ts'
+import {advance, orbBonus, type Segment, startRunner} from './movement.ts'
 
-export {type Path, traceMove} from './maze.ts'
+export type {Segment} from './movement.ts'
 
 export type Input = {at: number; direction: number}
-export type Segment = {at: number; end: number; path: Path}
 
 export const COUNTDOWN = [1000, 1000, 1000, 420] as const
 export const COUNTDOWN_MS = COUNTDOWN.reduce<number>(
@@ -13,18 +13,29 @@ export const COUNTDOWN_MS = COUNTDOWN.reduce<number>(
 export const MAX_LOG_LENGTH = 50_000
 export const MAX_TIME_MS = 60 * 60 * 1000
 
-export function moveDuration(maze: Maze, path: Path) {
-  const duration = (path.length - 1) * 66
-  return maze.version === undefined ? Math.min(520, duration) : duration
+export function segmentArrival(segment: Segment, index: number) {
+  const {at, end, path, arrivals} = segment
+  if (index === 0) return at
+  return (
+    arrivals?.[index - 1]?.at ?? at + ((end - at) / (path.length - 1)) * index
+  )
 }
 
 // Preserve replay timing while easing into and out of each glide.
-export function segmentProgress({at, end, path}: Segment, time: number) {
+export function segmentProgress(segment: Segment, time: number) {
+  const {at, end, path, arrivals} = segment
   const last = path.length - 1
-  const progress = Math.min(
-    last,
-    Math.max(0, ((time - at) / (end - at)) * last),
-  )
+  if (time <= at) return 0
+  if (time >= end) return last
+  const next = arrivals?.findIndex(arrival => arrival.at > time)
+  if (next !== undefined && next >= 0 && arrivals?.[next]?.effect === 'portal')
+    return next
+  const progress =
+    next === undefined || next < 0
+      ? ((time - at) / (end - at)) * last
+      : next +
+        (time - segmentArrival(segment, next)) /
+          (segmentArrival(segment, next + 1) - segmentArrival(segment, next))
   const cell = Math.floor(progress)
   if (cell === last || (cell > 0 && cell < last - 1)) return progress
   const fraction = progress - cell
@@ -54,29 +65,30 @@ export function replayRun(maze: Maze, log: unknown) {
   }
 
   let at = 0
-  let timeMs = 0
-  let index = maze.start
+  let elapsedMs = 0
+  let runner = startRunner(maze)
   const segments = log.split('.').map(value => {
     const packed = parseInt(value, 36)
     at += Math.floor(packed / 4)
     if (
       !Number.isSafeInteger(at) ||
-      at < timeMs ||
+      at < elapsedMs ||
       at > MAX_TIME_MS ||
-      index === maze.exit
+      runner.cell === maze.exit
     ) {
       throw new Error('Invalid move timing.')
     }
 
-    const step = traceMove(maze, index, packed % 4)
-    if (!step) throw new Error('A replay move hits a wall.')
-    const {path, destination} = step
-    timeMs = at + moveDuration(maze, path)
-    index = destination
-    return {at, end: timeMs, path}
+    const glide = advance(maze, runner, packed % 4, at)
+    if (!glide) throw new Error('A replay move hits a wall.')
+    runner = glide.runner
+    elapsedMs = glide.segment.end
+    return glide.segment
   })
 
-  if (timeMs > MAX_TIME_MS) throw new Error('Run timed out.')
-  if (index !== maze.exit) throw new Error('The route does not reach the exit.')
-  return {segments, timeMs}
+  if (elapsedMs > MAX_TIME_MS) throw new Error('Run timed out.')
+  if (runner.cell !== maze.exit)
+    throw new Error('The route does not reach the exit.')
+  const timeMs = Math.max(0, elapsedMs - orbBonus(runner.orbs))
+  return {segments, timeMs, elapsedMs}
 }

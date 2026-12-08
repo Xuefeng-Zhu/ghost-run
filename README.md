@@ -7,6 +7,7 @@ Race a new maze each UTC day against the ghosts of previous runners. The five fa
 The inline Reddit post shows a maze preview, the runner count, and the fastest time. **Race the ghosts** opens the game. The weekday progression starts at 9×9 on Monday and reaches 21×21 on Sunday.
 
 - Swipe, use the arrow keys, or tap the directional pad. Each move glides through bends until the next junction, dead end, or exit. You can queue one turn during a glide.
+- The splash lists the day’s path elements. Open **Path elements** in the game to see what each tile does.
 - Starting a ranked run reveals today’s maze at the countdown and uses that day’s attempt, even if you leave. On today’s post, every practice attempt starts on a fresh random solo training maze, even after a ranked finish. On archived posts, Practice runs on that post’s daily maze. Logged-out players can tour the daily maze and view the run log. **Log in to build** opens Reddit’s sign-in prompt.
 - The finish card shows your time, placement, streak, ghosts beaten, and a replay of the finish. **Post to comments** shares a spoiler-free score from your Reddit account. If Reddit declines the action, the game offers clipboard or selectable text.
 - The sound toggle and first-turn hint remember their state on the device. Reduced motion disables decorative motion, haptics, and automatic finish replay.

@@ -1,3 +1,4 @@
+import type {ElementKind} from './elements.ts'
 import type {Maze} from './maze.ts'
 
 export const Endpoint = {
@@ -54,6 +55,7 @@ export type Today = Pick<Maze, 'name' | 'size'> & {
   date: string
   streak: number
   rankedStatus: RankedStatus
+  elementKinds?: ElementKind[]
   rankedResult: RunResult | null
   rankedReplay: string | null
 } & (

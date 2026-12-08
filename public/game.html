@@ -55,7 +55,10 @@
       <div class="race-hud" id="race-hud" hidden>
         <div>
           <span class="overline" id="run-mode">Ranked run</span>
-          <span class="timer" id="timer">0.00<span>s</span></span>
+          <div class="race-clock">
+            <span class="timer" id="timer">0.00<span>s</span></span>
+            <small class="race-bonus" id="race-bonus" hidden></small>
+          </div>
         </div>
         <div class="race-field">
           <span class="overline" id="race-field-label">Ghost field</span>
@@ -167,6 +170,11 @@
           <p>Glide to the next junction.</p>
         </div>
       </div>
+
+      <details class="element-legend" id="element-legend" hidden>
+        <summary id="element-summary">Path elements</summary>
+        <ul id="element-list"></ul>
+      </details>
 
       <section
         class="result-area"

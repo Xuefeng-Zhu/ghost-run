@@ -18,7 +18,8 @@ import {
   type Today,
   utcDate,
 } from '../shared/api.ts'
-import {BRANCHING_MAZE_VERSION, generateMaze, mazeDay} from '../shared/maze.ts'
+import {elementKinds} from '../shared/elements.ts'
+import {ELEMENTS_MAZE_VERSION, generateMaze, mazeDay} from '../shared/maze.ts'
 import {COUNTDOWN_MS, MAX_TIME_MS, replayRun} from '../shared/replay.ts'
 
 export type Puzzle = {date: string; version: number}
@@ -172,6 +173,9 @@ export async function getToday(
     size,
     streak,
     rankedStatus,
+    ...(version === ELEMENTS_MAZE_VERSION && {
+      elementKinds: elementKinds(date),
+    }),
     rankedResult,
     rankedReplay: rankedResult ? (parse<Ghost>(data[1])?.log ?? null) : null,
   }
@@ -203,7 +207,7 @@ export async function beginRun(
     : (await getCommunity(postId, player.id)).ghosts
   const attemptId = randomUUID()
   const maze = training
-    ? generateMaze(date, BRANCHING_MAZE_VERSION, attemptId)
+    ? generateMaze(date, ELEMENTS_MAZE_VERSION, attemptId)
     : generateMaze(date, version)
   const startedAt = Date.now()
   if (mode === 'ranked' && date !== utcDate(startedAt)) {
@@ -276,18 +280,21 @@ export async function finishRun(
 
   const training = !ranked && initial.training === true
   let timeMs: number
+  let elapsedMs: number
   try {
     const maze = training
       ? generateMaze(date, initial.trainingVersion ?? version, initial.id)
       : generateMaze(date, version)
-    timeMs = replayRun(maze, input.log).timeMs
+    const replay = replayRun(maze, input.log)
+    timeMs = replay.timeMs
+    elapsedMs = replay.elapsedMs
   } catch (error) {
     throw new RunError(
       422,
       error instanceof Error ? error.message : 'Invalid route log.',
     )
   }
-  if (receivedAt - initial.startedAt < COUNTDOWN_MS + timeMs) {
+  if (receivedAt - initial.startedAt < COUNTDOWN_MS + elapsedMs) {
     throw new RunError(422, 'The replay is longer than the elapsed run.')
   }
 

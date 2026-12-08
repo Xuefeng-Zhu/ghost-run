@@ -1,12 +1,18 @@
 import type {Ghost, GhostLabel} from '../shared/api.ts'
+import {ELEMENT_INFO, type Tile} from '../shared/elements.ts'
 import {DIRECTIONS, type Maze, move} from '../shared/maze.ts'
-import {type Segment, segmentProgress} from '../shared/replay.ts'
+import {
+  type Segment,
+  segmentArrival,
+  segmentProgress,
+} from '../shared/replay.ts'
 
 type Point = {x: number; y: number}
-type TrailPoint = Point & {at: number}
+type TrailPoint = Point & {at: number; warp?: boolean}
 type VisibleGhost = {ghost: Ghost; point: Point; color: string}
 export type RacingGhost = Ghost & {
   segments: Segment[]
+  elapsedMs: number
   passed?: boolean
   wasAhead?: boolean
 }
@@ -50,32 +56,57 @@ function gridPoint(maze: Maze, index: number): Point {
 
 function trailAt(maze: Maze, segments: Segment[], time: number) {
   const points: TrailPoint[] = []
+  const collected = new Set<number>()
+  const warps: {from: number; to: number; at: number}[] = []
+  let key = false
   let position = gridPoint(maze, maze.start)
   for (const segment of segments) {
-    const {at, end, path} = segment
+    const {at, end, path, arrivals} = segment
     if (at > time) break
     position = gridPoint(maze, path.at(-1) ?? path[1])
+    for (const [index, arrival] of (arrivals ?? []).entries()) {
+      if (arrival.at > time) break
+      const cell = path[index + 1]
+      if (cell === undefined) continue
+      if (arrival.effect === 'key') key = true
+      if (arrival.effect === 'orb' || arrival.effect === 'key')
+        collected.add(cell)
+      const from = path[index]
+      if (
+        arrival.effect === 'portal' &&
+        from !== undefined &&
+        time - arrival.at < 180
+      )
+        warps.push({from, to: cell, at: arrival.at})
+    }
     if (end < time - TRAIL_MS) continue
-    const stepMs = (end - at) / (path.length - 1)
+    const progress = segmentProgress(segment, time)
     for (const [i, cellIndex] of path.entries()) {
-      const stepAt = at + stepMs * i
+      const stepAt = segmentArrival(segment, i)
       const point = gridPoint(maze, cellIndex)
       if (stepAt > time) {
         const before = gridPoint(maze, path[i - 1] ?? path[0])
-        const progress = segmentProgress(segment, time) - (i - 1)
+        const fraction = progress - (i - 1)
         position = {
-          x: before.x + (point.x - before.x) * progress,
-          y: before.y + (point.y - before.y) * progress,
+          x: before.x + (point.x - before.x) * fraction,
+          y: before.y + (point.y - before.y) * fraction,
         }
         points.push({...position, at: time})
         break
       }
-      if (stepAt >= time - TRAIL_MS || stepAt + stepMs > time - TRAIL_MS) {
-        points.push({...point, at: stepAt})
+      if (
+        stepAt >= time - TRAIL_MS ||
+        segmentArrival(segment, i + 1) > time - TRAIL_MS
+      ) {
+        points.push({
+          ...point,
+          at: stepAt,
+          warp: arrivals?.[i - 1]?.effect === 'portal',
+        })
       }
     }
   }
-  return {position, points}
+  return {position, points, collected, key, warps}
 }
 
 function canvasContext(canvas: HTMLCanvasElement) {
@@ -215,6 +246,7 @@ export function createBoard(
       const from = coordinates(previous)
       const to = coordinates(point)
       previous = point
+      if (point.warp) continue
       const life = Math.max(0, 1 - (time - point.at) / TRAIL_MS)
       ctx.globalAlpha = (isPlayer ? 0.7 : 0.49) * life * life
       ctx.beginPath()
@@ -223,6 +255,154 @@ export function createBoard(
       ctx.stroke()
     }
     ctx.globalAlpha = 1
+  }
+
+  const tiles = Object.entries(maze.elements ?? {}).map(([index, tile]) => ({
+    index: Number(index),
+    tile,
+  }))
+
+  function paintTile(index: number, tile: Tile, time: number, key: boolean) {
+    const point = gridPoint(maze, index)
+    if (point.x < origin || point.y < origin) return
+    const {x, y} = coordinates(point)
+    ctx.save()
+    ctx.translate(x, y)
+    const radius = Math.min(10, cell * 0.43)
+    ctx.scale(radius, radius)
+    ctx.lineWidth = 0.14
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    const {kind} = tile
+    const ink =
+      ELEMENT_INFO[kind === 'key' || kind === 'gate' ? 'lock' : kind].color
+    ctx.strokeStyle = ctx.fillStyle = ink
+
+    if (kind === 'portal') {
+      const color = ['#bd9bff', '#64e1ff', '#ff8bcc'][tile.group] ?? ink
+      ctx.fillStyle = `${color}43`
+      ctx.beginPath()
+      ctx.arc(0, 0, 0.86, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.strokeStyle = ctx.fillStyle = color
+      ctx.beginPath()
+      for (let step = 0; step <= 28; step++) {
+        const angle = step * 0.24
+        const r = 0.11 + step * 0.026
+        ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r)
+      }
+      ctx.stroke()
+      for (let dot = 0; dot <= tile.group; dot++)
+        ctx.fillRect((dot - tile.group / 2) * 0.3 - 0.07, 0.79, 0.14, 0.13)
+    } else if (kind === 'mud') {
+      ctx.fillStyle = '#8a5037'
+      ctx.beginPath()
+      ctx.roundRect(-0.93, -0.86, 1.86, 1.72, 0.34)
+      ctx.fill()
+      ctx.fillStyle = ink
+      for (const [px, py] of [
+        [-0.55, -0.46],
+        [0.26, -0.62],
+        [-0.15, -0.07],
+        [0.59, 0.09],
+        [-0.58, 0.48],
+        [0.19, 0.46],
+      ])
+        ctx.fillRect(px ?? 0, py ?? 0, 0.19, 0.16)
+    } else if (kind === 'ice' || kind === 'orb') {
+      const orb = kind === 'orb'
+      ctx.beginPath()
+      for (let point = 0; point < 8; point++) {
+        const angle = (point * Math.PI) / 4 - Math.PI / 2
+        const r = point % 2 === 0 ? 0.88 : orb ? 0.29 : 0.42
+        ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r)
+      }
+      ctx.closePath()
+      ctx.fillStyle = orb ? ink : '#64c7f269'
+      ctx.fill()
+      ctx.stroke()
+      if (!orb) {
+        ctx.beginPath()
+        ctx.moveTo(-0.43, 0)
+        ctx.lineTo(0.43, 0)
+        ctx.moveTo(0, -0.54)
+        ctx.lineTo(0, 0.54)
+        ctx.stroke()
+      }
+    } else if (kind === 'key') {
+      ctx.beginPath()
+      ctx.arc(-0.42, 0, 0.32, 0, Math.PI * 2)
+      ctx.moveTo(-0.1, 0)
+      ctx.lineTo(0.8, 0)
+      ctx.lineTo(0.8, 0.32)
+      ctx.moveTo(0.47, 0)
+      ctx.lineTo(0.47, 0.25)
+      ctx.stroke()
+    } else if (kind === 'gate') {
+      ctx.strokeRect(-0.76, -0.76, 1.52, 1.52)
+      if (!key) {
+        ctx.lineWidth = 0.22
+        for (const bar of [-0.37, 0, 0.37]) {
+          ctx.beginPath()
+          ctx.moveTo(bar, -0.68)
+          ctx.lineTo(bar, 0.68)
+          ctx.stroke()
+        }
+      } else {
+        ctx.globalAlpha = 0.62
+        ctx.fillRect(-0.64, -0.64, 0.21, 1.28)
+      }
+    } else {
+      const boost = kind === 'boost'
+      if (boost) {
+        ctx.fillStyle = `rgba(153, 243, 77, ${0.26 + 0.12 * Math.sin(time / 115)})`
+        ctx.beginPath()
+        ctx.roundRect(-0.9, -0.75, 1.8, 1.5, 0.25)
+        ctx.fill()
+        ctx.rotate(Math.PI / 2)
+      } else if (kind === 'oneWay' || kind === 'conveyor') {
+        ctx.rotate((tile.direction * Math.PI) / 2)
+      }
+      ctx.lineWidth = 0.19
+      ctx.beginPath()
+      if (kind === 'oneWay') {
+        ctx.moveTo(0, -0.61)
+        ctx.lineTo(0, 0.72)
+      }
+      for (const offset of kind === 'oneWay' ? [-0.3] : [-0.39, 0.29]) {
+        ctx.moveTo(-0.5, offset + 0.26)
+        ctx.lineTo(0, offset - 0.25)
+        ctx.lineTo(0.5, offset + 0.26)
+      }
+      if (kind === 'conveyor') {
+        ctx.moveTo(-0.65, 0.84)
+        ctx.lineTo(0.65, 0.84)
+      }
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
+  function paintWarps(
+    warps: ReturnType<typeof trailAt>['warps'],
+    time: number,
+    color: string,
+  ) {
+    for (const warp of warps) {
+      const age = time - warp.at
+      if (age >= 180) continue
+      ctx.save()
+      ctx.strokeStyle = color
+      ctx.lineWidth = 1.6
+      ctx.globalAlpha = 0.82 * (1 - age / 180)
+      for (const index of [warp.from, warp.to]) {
+        const {x, y} = coordinates(gridPoint(maze, index))
+        ctx.beginPath()
+        ctx.arc(x, y, cell * (0.24 + age / 270), 0, 2 * Math.PI)
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
   }
 
   function paintPlayer({x, y}: Point) {
@@ -387,19 +567,32 @@ export function createBoard(
       frame
     ctx.setTransform(scale, 0, 0, scale, 0, 0)
     ctx.drawImage(backdrop, 0, 0, width, width)
+    const playerTrail = trailAt(maze, segments, time)
+    for (const {index, tile} of tiles) {
+      if (!playerTrail.collected.has(index))
+        paintTile(index, tile, reduced ? 0 : time, playerTrail.key)
+    }
     const visibleGhosts: VisibleGhost[] = []
     for (const [index, ghost] of ghosts.entries()) {
-      if (time < (ghost.segments[0]?.at ?? 0) || time > ghost.timeMs + TRAIL_MS)
+      if (
+        time < (ghost.segments[0]?.at ?? 0) ||
+        time > ghost.elapsedMs + TRAIL_MS
+      )
         continue
-      const {position, points} = trailAt(maze, ghost.segments, time)
+      const {position, points, warps} = trailAt(maze, ghost.segments, time)
       const color = ghostColor(ghost, index)
-      if (!reduced) drawTrail(points, time, color, false)
-      if (time < ghost.timeMs)
+      if (!reduced) {
+        drawTrail(points, time, color, false)
+        paintWarps(warps, time, color)
+      }
+      if (time < ghost.elapsedMs)
         visibleGhosts.push({ghost, point: coordinates(position), color})
     }
 
-    const {position, points} = trailAt(maze, segments, time)
+    const {position, points, warps} = playerTrail
     if (!reduced || preview) drawTrail(points, time, PLAYER_COLOR, true)
+    if (!reduced)
+      paintWarps(warps, time + Math.max(0, finishAge ?? 0), '#e4c8ff')
     for (const {point, color} of visibleGhosts) paintGhost(point, color)
     const player = coordinates(position)
     if (!reduced && bump && time - bump.at < 145) {

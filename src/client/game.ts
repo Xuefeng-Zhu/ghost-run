@@ -11,17 +11,17 @@ import {
   timeText,
   utcDate,
 } from '../shared/api.ts'
+import {ELEMENT_INFO, elementKinds, ORB_BONUS_MS} from '../shared/elements.ts'
 import {exits, type Maze, move} from '../shared/maze.ts'
+import {advance, type Runner, startRunner} from '../shared/movement.ts'
 import {
   COUNTDOWN,
   encodeLog,
   type Input,
   MAX_TIME_MS,
-  moveDuration,
   replayRun,
   type Segment,
   segmentProgress,
-  traceMove,
 } from '../shared/replay.ts'
 import {
   type BoardFrame,
@@ -53,7 +53,9 @@ type Race = {
   startsAt?: number
   steps: Input[]
   segments: Segment[]
-  index: number
+  runner: Runner
+  bonusMs: number
+  effectAt: number
   queued: number | null
   passAt: number
   bump: BoardFrame['bump']
@@ -148,6 +150,7 @@ function setScreen(screen: keyof typeof screenParts) {
   }
   retry.hidden = true
   setNotice('')
+  if (screen !== 'race' && screen !== 'home') showElementLegend(undefined)
 }
 
 function setNotice(message: string) {
@@ -242,6 +245,30 @@ function showHint(maze: Maze, inRace: boolean) {
   hint.textContent = inRace ? (touch.matches ? 'Swipe' : 'Press') : 'Start here'
 }
 
+function showElementLegend(kinds: Today['elementKinds'], training = false) {
+  const legend = element('element-legend', HTMLDetailsElement)
+  legend.hidden = !kinds?.length
+  legend.open = false
+  if (!kinds?.length) return
+  element('element-summary').textContent = training
+    ? 'Training elements'
+    : 'Path elements'
+  element('element-list').replaceChildren(
+    ...kinds.map(kind => {
+      const {title, icon, color, help} = ELEMENT_INFO[kind]
+      const row = document.createElement('li')
+      const mark = document.createElement('span')
+      mark.textContent = icon
+      mark.style.color = color
+      mark.setAttribute('aria-hidden', 'true')
+      const name = document.createElement('strong')
+      name.textContent = title
+      row.append(mark, name, ` · ${help}`)
+      return row
+    }),
+  )
+}
+
 function showBoard(maze: Maze | null) {
   board?.disconnect()
   canvas.hidden = !maze
@@ -325,6 +352,12 @@ function present(
           : 'One ranked attempt per day'
   }
   setScreen('home')
+  const trainingLegend =
+    !data.elementKinds && !!data.user && data.date === utcDate()
+  showElementLegend(
+    trainingLegend ? elementKinds(data.date) : data.elementKinds,
+    trainingLegend,
+  )
   showBoard(data.maze)
   if (data.maze) showHint(data.maze, false)
   nextMazeClock()
@@ -450,13 +483,18 @@ async function startRace(mode: Mode) {
       phaseAt: null,
       steps: [],
       segments: [],
-      index: maze.start,
+      runner: startRunner(maze),
+      bonusMs: 0,
+      effectAt: -1,
       queued: null,
       passAt: -Infinity,
       bump: undefined,
     }
     gesture = undefined
     setScreen('race')
+    const kinds = maze.elements ? elementKinds(maze.date) : undefined
+    showElementLegend(kinds, training)
+    element('race-bonus').hidden = true
     hint.hidden = true
     pass.hidden = true
     pass.textContent = ''
@@ -519,7 +557,7 @@ function advanceCountdown(race: Race, now: number) {
 }
 
 function playMove(race: Race, direction: number, at: number) {
-  const step = traceMove(race.maze, race.index, direction)
+  const step = advance(race.maze, race.runner, direction, at)
   if (!step) {
     if (!race.bump || at - race.bump.at > 130) {
       race.bump = {at, direction}
@@ -536,18 +574,17 @@ function playMove(race: Race, direction: number, at: number) {
       localStorage.setItem('ghost-run:steered', 'true')
     } catch {}
   }
-  const {path, destination} = step
-  const end = at + moveDuration(race.maze, path)
   race.steps.push({at, direction})
-  race.segments.push({at, end, path})
-  race.index = destination
+  race.segments.push(step.segment)
+  race.runner = step.runner
   race.bump = undefined
   sound.play('move')
 }
 
 function flushQueued(race: Race, at: number) {
   const end = race.segments.at(-1)?.end ?? 0
-  if (race.queued === null || at < end || race.index === race.maze.exit) return
+  if (race.queued === null || at < end || race.runner.cell === race.maze.exit)
+    return
   const direction = race.queued
   race.queued = null
   playMove(race, direction, end)
@@ -558,7 +595,7 @@ function steer(direction: number) {
     !race ||
     race.finishedAt !== undefined ||
     race.startsAt === undefined ||
-    race.index === race.maze.exit
+    race.runner.cell === race.maze.exit
   )
     return
   const at = Math.max(0, Math.floor(performance.now() - race.startsAt))
@@ -573,7 +610,7 @@ function steer(direction: number) {
   )
 
   flushQueued(race, at)
-  if (race.index === race.maze.exit) return
+  if (race.runner.cell === race.maze.exit) return
   if (at < (race.segments.at(-1)?.end ?? 0)) {
     race.queued = direction
   } else {
@@ -586,7 +623,7 @@ function updatePass(race: Race, time: number) {
   const {maze, distances} = race
   const player = distanceAt(race.segments, time, distances, maze.start)
   for (const [index, ghost] of race.ghosts.entries()) {
-    if (ghost.passed || time >= ghost.timeMs) continue
+    if (ghost.passed || time >= ghost.elapsedMs) continue
     const lead =
       player - distanceAt(ghost.segments, time, distances, maze.start)
     if (lead > 0.25) ghost.wasAhead = true
@@ -617,6 +654,31 @@ function raceFrame(race: Race, time: number, extra: Partial<BoardFrame> = {}) {
   })
 }
 
+function playElementEffects(race: Race, time: number) {
+  const played = race.segments.findLastIndex(({end}) => end <= race.effectAt)
+  for (let index = played + 1; index < race.segments.length; index++) {
+    const segment = race.segments[index]
+    if (!segment || segment.at > time) break
+    for (const arrival of segment.arrivals ?? []) {
+      const {at, effect} = arrival
+      if (at <= race.effectAt || at > time || !effect) continue
+      sound.play(effect)
+      if (effect === 'orb') {
+        race.bonusMs += ORB_BONUS_MS
+        const bonus = element('race-bonus')
+        bonus.textContent = `−${timeText(race.bonusMs)}s orbs`
+        bonus.hidden = false
+        element('race-status').textContent = 'Time orb collected'
+      } else if (effect === 'key') {
+        element('race-status').textContent = 'Key collected, gate open'
+      } else {
+        element('race-status').textContent = 'Warped through a portal'
+      }
+    }
+  }
+  race.effectAt = time
+}
+
 function tick(now: number) {
   if (!race) return
   if (race.finishedAt !== undefined) {
@@ -634,14 +696,15 @@ function tick(now: number) {
 
   const elapsed = Math.max(0, Math.floor(now - race.startsAt))
   flushQueued(race, Math.min(elapsed, MAX_TIME_MS))
-  const atExit = race.index === race.maze.exit
+  const atExit = race.runner.cell === race.maze.exit
   const lastEnd = race.segments.at(-1)?.end ?? 0
   const time = atExit ? Math.min(elapsed, lastEnd) : elapsed
-  const label = timeText(time)
+  playElementEffects(race, time)
+  const label = timeText(Math.max(0, time - race.bonusMs))
   const text = timer.firstChild
   if (text && text.textContent !== label) text.textContent = label
 
-  const finished = race.ghosts.filter(ghost => time >= ghost.timeMs).length
+  const finished = race.ghosts.filter(ghost => time >= ghost.elapsedMs).length
   const field = !race.ghosts.length
     ? 'Solo run'
     : finished
@@ -734,22 +797,22 @@ async function saveRace(completed: Race, fresh = false) {
 function animateReplay() {
   if (!finishReplay || !replayBoard) return
   cancelAnimationFrame(replayFrame)
-  const {segments, timeMs} = finishReplay
+  const {segments, elapsedMs} = finishReplay
   const renderer = replayBoard
-  const from = Math.max(0, timeMs - 1050)
+  const from = Math.max(0, elapsedMs - 1050)
   const reduced = reducedMotion.matches
   const start = performance.now()
   function frame(now: number) {
     const age = Math.max(0, now - start)
-    const time = Math.min(timeMs, from + age)
+    const time = Math.min(elapsedMs, from + age)
     renderer.draw({
       time,
       segments,
       ghosts: [],
       reduced,
-      finishAge: age - (timeMs - from),
+      finishAge: age - (elapsedMs - from),
     })
-    if (age < timeMs - from + (reduced ? 0 : 550))
+    if (age < elapsedMs - from + (reduced ? 0 : 550))
       replayFrame = requestAnimationFrame(frame)
   }
   replayFrame = requestAnimationFrame(frame)
@@ -839,7 +902,7 @@ function showResult(
       {preview: true},
     )
     replayBoard.draw({
-      time: finishReplay.timeMs,
+      time: finishReplay.elapsedMs,
       segments: finishReplay.segments,
       ghosts: [],
     })

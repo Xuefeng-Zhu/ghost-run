@@ -1,4 +1,11 @@
+import type {Tile} from './elements.ts'
+import {DIRECTIONS, exits, move, neighbor, traceCorridor} from './grid.ts'
+import {placeElements} from './placement.ts'
+
+export {DIRECTIONS, directionBetween, exits, move} from './grid.ts'
+
 export const BRANCHING_MAZE_VERSION = 2
+export const ELEMENTS_MAZE_VERSION = 3
 
 export type Maze = {
   date: string
@@ -7,21 +14,17 @@ export type Maze = {
   start: number
   exit: number
   passages: number[]
-  version?: typeof BRANCHING_MAZE_VERSION // Version 1 mazes omit this field.
+  version?: typeof BRANCHING_MAZE_VERSION | typeof ELEMENTS_MAZE_VERSION
+  elements?: Record<number, Tile>
 }
 
 export type Path = [number, number, ...number[]]
 
 export function mazeVersionForDate(date: string) {
-  return date < '2026-12-08' ? 1 : BRANCHING_MAZE_VERSION
+  if (date < '2026-12-08') return 1
+  if (date < '2026-12-09') return BRANCHING_MAZE_VERSION
+  return ELEMENTS_MAZE_VERSION
 }
-
-export const DIRECTIONS = [
-  {x: 0, y: -1},
-  {x: 1, y: 0},
-  {x: 0, y: 1},
-  {x: -1, y: 0},
-]
 
 const DAYS = [
   {name: 'Deep Grid', size: 21, target: 142},
@@ -52,50 +55,6 @@ function seededRandom(seed: string) {
     bits ^= bits + Math.imul(bits ^ (bits >>> 7), bits | 61)
     return ((bits ^ (bits >>> 14)) >>> 0) / 4294967296
   }
-}
-
-function neighbor(size: number, index: number, direction: number) {
-  const delta = DIRECTIONS[direction]
-  if (!delta) return -1
-  const x = (index % size) + delta.x
-  const y = Math.floor(index / size) + delta.y
-  return x >= 0 && x < size && y >= 0 && y < size ? y * size + x : -1
-}
-
-export function move(maze: Maze, index: number, direction: number) {
-  if (!((maze.passages[index] ?? 0) & (1 << direction))) return -1
-  return neighbor(maze.size, index, direction)
-}
-
-export function exits(maze: Maze, index: number) {
-  return DIRECTIONS.flatMap((_, direction) =>
-    move(maze, index, direction) >= 0 ? [direction] : [],
-  )
-}
-
-export function directionBetween(size: number, from: number, to: number) {
-  return DIRECTIONS.findIndex(
-    (_, direction) => neighbor(size, from, direction) === to,
-  )
-}
-
-// A turn follows the corridor, including bends, until the next decision point.
-export function traceMove(maze: Maze, start: number, direction: number) {
-  let current = move(maze, start, direction)
-  if (current < 0) return null
-  let previous = start
-  const path: Path = [start, current]
-  while (current !== maze.exit && current !== maze.start) {
-    const back = directionBetween(maze.size, current, previous)
-    const [onward, alternative] = exits(maze, current).filter(
-      option => option !== back,
-    )
-    if (onward === undefined || alternative !== undefined) break
-    previous = current
-    current = move(maze, current, onward)
-    path.push(current)
-  }
-  return {path, destination: current}
 }
 
 function carve(size: number, random: () => number, branching: boolean) {
@@ -129,6 +88,7 @@ function carve(size: number, random: () => number, branching: boolean) {
   return passages
 }
 
+// Geometry-only route used before placing elements.
 export function solveMaze(maze: Maze) {
   const previous = Array<number>(maze.passages.length).fill(-1)
   previous[maze.start] = maze.start
@@ -167,7 +127,7 @@ function hasEnoughDecisions(maze: Maze, route: number[]) {
     inputs++
     const hasDeadEnd = options.some(direction => {
       if (routeCells.has(move(maze, cell, direction))) return false
-      const branch = traceMove(maze, cell, direction)
+      const branch = traceCorridor(maze, cell, direction)
       return (
         branch &&
         branch.path.length >= 3 &&
@@ -191,26 +151,63 @@ export function mazeDay(date: string) {
 
 export function generateMaze(
   date: string,
-  version: number = mazeVersionForDate(date),
+  version?: number,
   trainingAttempt?: string,
 ): Maze {
-  if (version !== 1 && version !== BRANCHING_MAZE_VERSION)
+  version ??=
+    trainingAttempt === undefined
+      ? mazeVersionForDate(date)
+      : ELEMENTS_MAZE_VERSION
+  if (
+    version !== 1 &&
+    version !== BRANCHING_MAZE_VERSION &&
+    version !== ELEMENTS_MAZE_VERSION
+  )
     throw new Error('Unknown maze version.')
   const {name, size, target} = mazeDay(date)
   const seed =
     trainingAttempt === undefined
       ? `ghost-run/maze/v${version}/${date}`
       : `ghost-run/training/v${version}/${date}/${trainingAttempt}`
-  const random = seededRandom(seed)
-  const branching = version === BRANCHING_MAZE_VERSION
   const layout: Omit<Maze, 'passages'> = {
     date,
     name,
     size,
     start: 0,
     exit: size * size - 1,
-    ...(branching ? {version} : {}),
+    ...(version === 1 ? {} : {version}),
   }
+  if (version !== ELEMENTS_MAZE_VERSION)
+    return generateLayout(layout, target, seed)
+
+  const decorate = (attemptSeed: string) => {
+    const maze = generateLayout(layout, target, attemptSeed)
+    return placeElements(
+      maze,
+      solveMaze(maze),
+      seededRandom(`${attemptSeed}/elements`),
+    )
+  }
+  // Keep retries bounded. The fixed seeds give each weekday a reserve layout.
+  for (let attempt = 0; attempt < 24; attempt++) {
+    const maze = decorate(`${seed}/${attempt}`)
+    if (maze) return maze
+  }
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const maze = decorate(`ghost-run/elements/reserve/${size}/${attempt}`)
+    if (maze) return maze
+  }
+  throw new Error('Could not place maze elements.')
+}
+
+function generateLayout(
+  layout: Omit<Maze, 'passages'>,
+  target: number,
+  seed: string,
+): Maze {
+  const {size} = layout
+  const random = seededRandom(seed)
+  const branching = layout.version !== undefined
   const attemptLimit = branching ? 64 : 32
   let best: Maze | undefined
   let bestDistance = Infinity

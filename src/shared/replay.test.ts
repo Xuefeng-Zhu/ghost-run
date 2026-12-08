@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto'
 import {test} from 'node:test'
 import {routeLog} from '../test/route-log.ts'
 import {DAY_MS, utcDate} from './api.ts'
+import {traceCorridor} from './grid.ts'
 import {
   BRANCHING_MAZE_VERSION,
   exits,
@@ -12,7 +13,7 @@ import {
   move,
   solveMaze,
 } from './maze.ts'
-import {MAX_LOG_LENGTH, MAX_TIME_MS, replayRun, traceMove} from './replay.ts'
+import {MAX_LOG_LENGTH, MAX_TIME_MS, replayRun} from './replay.ts'
 
 test('maze version 1 matches the POC and remains the default through December 7', () => {
   assert.equal(isDate('2024-02-29'), true)
@@ -56,6 +57,23 @@ test('maze version 1 matches the POC and remains the default through December 7'
   }
 })
 
+test('December 8 keeps the v2 layout and ranked replay after the v3 cutoff', () => {
+  const maze = generateMaze('2026-12-08')
+  assert.equal(maze.version, BRANCHING_MAZE_VERSION)
+  assert.equal(maze.elements, undefined)
+  assert.equal(
+    createHash('sha256').update(JSON.stringify(maze)).digest('hex'),
+    'cd3c4acff7cc0a3924680f430b946ce982828dd69ab3fedc908a1409b762593d',
+  )
+  const replay = replayRun(
+    maze,
+    '1.7d.td.eq.7f.m2.7f.te.ep.7e.m0.m2.1fe.10q.te.eq',
+  )
+  assert.equal(replay.timeMs, 2904)
+  assert.equal(replay.elapsedMs, 2904)
+  assert.equal(replay.segments.length, 16)
+})
+
 test('120 daily mazes and a week of training mazes meet the difficulty floors', () => {
   const first = Date.parse('2026-12-08')
   const cases = [
@@ -68,17 +86,25 @@ test('120 daily mazes and a week of training mazes meet the difficulty floors', 
   for (const {index, salt} of cases) {
     const date = utcDate(first + index * DAY_MS)
     const startedAt = performance.now()
-    const maze = generateMaze(date, undefined, salt)
+    const maze = generateMaze(date, BRANCHING_MAZE_VERSION, salt)
     if (!salt) dailyDurations.push(performance.now() - startedAt)
     const day = (index + 1) % 7
     assert.equal(maze.size, 9 + 2 * day)
     assert.equal(maze.version, BRANCHING_MAZE_VERSION)
-    assert.deepEqual(maze, generateMaze(date, undefined, salt), date)
+    assert.deepEqual(
+      maze,
+      generateMaze(date, BRANCHING_MAZE_VERSION, salt),
+      date,
+    )
     if (salt) {
-      assert.notDeepEqual(maze.passages, generateMaze(date).passages, date)
       assert.notDeepEqual(
         maze.passages,
-        generateMaze(date, undefined, 'another-attempt').passages,
+        generateMaze(date, BRANCHING_MAZE_VERSION).passages,
+        date,
+      )
+      assert.notDeepEqual(
+        maze.passages,
+        generateMaze(date, BRANCHING_MAZE_VERSION, 'another-attempt').passages,
         date,
       )
     }
@@ -113,7 +139,7 @@ test('120 daily mazes and a week of training mazes meet the difficulty floors', 
     const forks = replay.segments.slice(1).filter(({path: [junction]}) =>
       exits(maze, junction).some(direction => {
         if (routeCells.has(move(maze, junction, direction))) return false
-        const branch = traceMove(maze, junction, direction)
+        const branch = traceCorridor(maze, junction, direction)
         assert.ok(branch)
         const steps = branch.path.length - 1
         return (
@@ -168,7 +194,7 @@ test('replay rejects walls, overlapping glides, incomplete runs, trailing moves 
   const maze = generateMaze('2026-12-07')
   const {log} = routeLog(maze)
   const [first = ''] = log.split('.')
-  assert.equal(traceMove(maze, maze.start, 0), null)
+  assert.equal(traceCorridor(maze, maze.start, 0), null)
   assert.throws(() => replayRun(maze, '0'), /hits a wall/)
   assert.throws(() => replayRun(maze, `${first}.0`), /Invalid move timing/)
   assert.throws(() => replayRun(maze, first), /does not reach the exit/)

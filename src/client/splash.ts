@@ -1,5 +1,6 @@
 import {requestExpandedMode} from '@devvit/web/client'
 import {FIRST_RUN_MESSAGE, timeText, utcDate} from '../shared/api.ts'
+import {ELEMENT_INFO, elementKinds} from '../shared/elements.ts'
 import {createBoard} from './board.ts'
 import {element} from './dom.ts'
 import {getPreview} from './fetch.ts'
@@ -7,6 +8,7 @@ import {getPreview} from './fetch.ts'
 const start = element('start-btn', HTMLButtonElement)
 const canvas = element('splash-maze', HTMLCanvasElement)
 const note = element('splash-note')
+const elements = element('splash-elements')
 const label = element('splash-maze-label')
 const date = element('splash-date', HTMLTimeElement)
 const runners = element('splash-runners')
@@ -30,6 +32,11 @@ async function refresh() {
     date.dateTime = preview.date
     date.textContent = dateLabel.format(new Date(preview.date))
     label.textContent = `${preview.name} · ${preview.size}×${preview.size}`
+    const names = preview.maze.elements
+      ? elementKinds(preview.date).map(kind => ELEMENT_INFO[kind].name)
+      : []
+    elements.hidden = !names.length
+    elements.textContent = `${preview.date === utcDate() ? 'Today' : 'Path elements'}: ${names.join(', ')}`
     runners.textContent = String(preview.total)
     best.textContent =
       preview.bestTimeMs === null ? '—' : `${timeText(preview.bestTimeMs)}s`
