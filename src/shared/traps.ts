@@ -42,17 +42,22 @@ export function trapCellAvailable(maze: Maze, cell: number) {
   )
 }
 
-export function withTraps(base: Maze, traps: SignedTrap[]): Maze {
-  if (!traps.length) return base
-  const elements = {...base.elements}
-  let group =
+export function nextPortalGroup(elements: Maze['elements']) {
+  return (
     1 +
     Math.max(
       -1,
-      ...Object.values(elements).flatMap(tile =>
+      ...Object.values(elements ?? {}).flatMap(tile =>
         tile.kind === 'portal' ? [tile.group] : [],
       ),
     )
+  )
+}
+
+export function withTraps(base: Maze, traps: SignedTrap[]): Maze {
+  if (!traps.length) return base
+  const elements = {...base.elements}
+  let group = nextPortalGroup(elements)
   for (const {
     kind,
     cells: [cell, other],

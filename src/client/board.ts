@@ -42,6 +42,7 @@ const CROWN_COLOR = '#ffc852'
 const TRAIL_MS = 1050
 const FOG_RADIUS = 3.25
 const LIGHT_RADIUS = 2
+const TILE_RADIUS = 10
 const DARK = '#0d0b16'
 
 export function ghostColor(ghost: GhostLabel, index: number) {
@@ -121,6 +122,147 @@ function canvasContext(canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Canvas is unavailable.')
   return ctx
+}
+
+function paintTile(
+  ctx: CanvasRenderingContext2D,
+  tile: Tile,
+  {x, y}: Point,
+  radius: number,
+  time = 0,
+  key = false,
+) {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.scale(radius, radius)
+  ctx.lineWidth = 0.14
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  const {kind} = tile
+  const ink =
+    ELEMENT_INFO[kind === 'key' || kind === 'gate' ? 'lock' : kind].color
+  ctx.strokeStyle = ctx.fillStyle = ink
+
+  if (kind === 'portal') {
+    const color =
+      ['#bd9bff', '#64e1ff', '#ff8bcc', '#f7ba70', '#a2e994', '#f1ef86'][
+        tile.group
+      ] ?? ink
+    ctx.fillStyle = `${color}43`
+    ctx.beginPath()
+    ctx.arc(0, 0, 0.86, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = ctx.fillStyle = color
+    ctx.beginPath()
+    for (let step = 0; step <= 28; step++) {
+      const angle = step * 0.24
+      const r = 0.11 + step * 0.026
+      ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r)
+    }
+    ctx.stroke()
+    const dots = tile.group % 3
+    for (let dot = 0; dot <= dots; dot++)
+      ctx.fillRect((dot - dots / 2) * 0.3 - 0.07, 0.79, 0.14, 0.13)
+  } else if (kind === 'mud') {
+    ctx.fillStyle = '#8a5037'
+    ctx.beginPath()
+    ctx.roundRect(-0.93, -0.86, 1.86, 1.72, 0.34)
+    ctx.fill()
+    ctx.fillStyle = ink
+    for (const [px, py] of [
+      [-0.55, -0.46],
+      [0.26, -0.62],
+      [-0.15, -0.07],
+      [0.59, 0.09],
+      [-0.58, 0.48],
+      [0.19, 0.46],
+    ])
+      ctx.fillRect(px ?? 0, py ?? 0, 0.19, 0.16)
+  } else if (kind === 'ice' || kind === 'orb') {
+    const orb = kind === 'orb'
+    ctx.beginPath()
+    for (let point = 0; point < 8; point++) {
+      const angle = (point * Math.PI) / 4 - Math.PI / 2
+      const r = point % 2 === 0 ? 0.88 : orb ? 0.29 : 0.42
+      ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r)
+    }
+    ctx.closePath()
+    ctx.fillStyle = orb ? ink : '#64c7f269'
+    ctx.fill()
+    ctx.stroke()
+    if (!orb) {
+      ctx.beginPath()
+      ctx.moveTo(-0.43, 0)
+      ctx.lineTo(0.43, 0)
+      ctx.moveTo(0, -0.54)
+      ctx.lineTo(0, 0.54)
+      ctx.stroke()
+    }
+  } else if (kind === 'key') {
+    ctx.beginPath()
+    ctx.arc(-0.42, 0, 0.32, 0, Math.PI * 2)
+    ctx.moveTo(-0.1, 0)
+    ctx.lineTo(0.8, 0)
+    ctx.lineTo(0.8, 0.32)
+    ctx.moveTo(0.47, 0)
+    ctx.lineTo(0.47, 0.25)
+    ctx.stroke()
+  } else if (kind === 'gate') {
+    ctx.strokeRect(-0.76, -0.76, 1.52, 1.52)
+    if (!key) {
+      ctx.lineWidth = 0.22
+      for (const bar of [-0.37, 0, 0.37]) {
+        ctx.beginPath()
+        ctx.moveTo(bar, -0.68)
+        ctx.lineTo(bar, 0.68)
+        ctx.stroke()
+      }
+    } else {
+      ctx.globalAlpha *= 0.62
+      ctx.fillRect(-0.64, -0.64, 0.21, 1.28)
+    }
+  } else {
+    const boost = kind === 'boost'
+    if (boost) {
+      ctx.fillStyle = `rgba(153, 243, 77, ${0.26 + 0.12 * Math.sin(time / 115)})`
+      ctx.beginPath()
+      ctx.roundRect(-0.9, -0.75, 1.8, 1.5, 0.25)
+      ctx.fill()
+      ctx.rotate(Math.PI / 2)
+    } else if (kind === 'oneWay' || kind === 'conveyor') {
+      ctx.rotate((tile.direction * Math.PI) / 2)
+    }
+    ctx.lineWidth = 0.19
+    ctx.beginPath()
+    if (kind === 'oneWay') {
+      ctx.moveTo(0, -0.61)
+      ctx.lineTo(0, 0.72)
+    }
+    for (const offset of kind === 'oneWay' ? [-0.3] : [-0.39, 0.29]) {
+      ctx.moveTo(-0.5, offset + 0.26)
+      ctx.lineTo(0, offset - 0.25)
+      ctx.lineTo(0.5, offset + 0.26)
+    }
+    if (kind === 'conveyor') {
+      ctx.moveTo(-0.65, 0.84)
+      ctx.lineTo(0.65, 0.84)
+    }
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+export function drawTileIcon(canvas: HTMLCanvasElement, tile: Tile) {
+  const size = 24
+  const backingSize = Math.round(
+    size * Math.min(window.devicePixelRatio || 1, 3),
+  )
+  canvas.style.width = canvas.style.height = `${size}px`
+  canvas.width = canvas.height = backingSize
+  const ctx = canvasContext(canvas)
+  const scale = backingSize / size
+  ctx.setTransform(scale, 0, 0, scale, 0, 0)
+  paintTile(ctx, tile, {x: size / 2, y: size / 2}, TILE_RADIUS)
 }
 
 export function createBoard(
@@ -324,131 +466,6 @@ export function createBoard(
       cells.map(cell => [cell, name] as const),
     ),
   )
-
-  function paintTile(index: number, tile: Tile, time: number, key: boolean) {
-    const point = gridPoint(maze, index)
-    if (point.x < origin || point.y < origin) return
-    const {x, y} = coordinates(point)
-    ctx.save()
-    ctx.translate(x, y)
-    const radius = Math.min(10, cell * 0.43)
-    ctx.scale(radius, radius)
-    ctx.lineWidth = 0.14
-    ctx.lineCap = 'round'
-    ctx.lineJoin = 'round'
-    const {kind} = tile
-    const ink =
-      ELEMENT_INFO[kind === 'key' || kind === 'gate' ? 'lock' : kind].color
-    ctx.strokeStyle = ctx.fillStyle = ink
-
-    if (kind === 'portal') {
-      const color =
-        ['#bd9bff', '#64e1ff', '#ff8bcc', '#f7ba70', '#a2e994', '#f1ef86'][
-          tile.group
-        ] ?? ink
-      ctx.fillStyle = `${color}43`
-      ctx.beginPath()
-      ctx.arc(0, 0, 0.86, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.strokeStyle = ctx.fillStyle = color
-      ctx.beginPath()
-      for (let step = 0; step <= 28; step++) {
-        const angle = step * 0.24
-        const r = 0.11 + step * 0.026
-        ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r)
-      }
-      ctx.stroke()
-      const dots = tile.group % 3
-      for (let dot = 0; dot <= dots; dot++)
-        ctx.fillRect((dot - dots / 2) * 0.3 - 0.07, 0.79, 0.14, 0.13)
-    } else if (kind === 'mud') {
-      ctx.fillStyle = '#8a5037'
-      ctx.beginPath()
-      ctx.roundRect(-0.93, -0.86, 1.86, 1.72, 0.34)
-      ctx.fill()
-      ctx.fillStyle = ink
-      for (const [px, py] of [
-        [-0.55, -0.46],
-        [0.26, -0.62],
-        [-0.15, -0.07],
-        [0.59, 0.09],
-        [-0.58, 0.48],
-        [0.19, 0.46],
-      ])
-        ctx.fillRect(px ?? 0, py ?? 0, 0.19, 0.16)
-    } else if (kind === 'ice' || kind === 'orb') {
-      const orb = kind === 'orb'
-      ctx.beginPath()
-      for (let point = 0; point < 8; point++) {
-        const angle = (point * Math.PI) / 4 - Math.PI / 2
-        const r = point % 2 === 0 ? 0.88 : orb ? 0.29 : 0.42
-        ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r)
-      }
-      ctx.closePath()
-      ctx.fillStyle = orb ? ink : '#64c7f269'
-      ctx.fill()
-      ctx.stroke()
-      if (!orb) {
-        ctx.beginPath()
-        ctx.moveTo(-0.43, 0)
-        ctx.lineTo(0.43, 0)
-        ctx.moveTo(0, -0.54)
-        ctx.lineTo(0, 0.54)
-        ctx.stroke()
-      }
-    } else if (kind === 'key') {
-      ctx.beginPath()
-      ctx.arc(-0.42, 0, 0.32, 0, Math.PI * 2)
-      ctx.moveTo(-0.1, 0)
-      ctx.lineTo(0.8, 0)
-      ctx.lineTo(0.8, 0.32)
-      ctx.moveTo(0.47, 0)
-      ctx.lineTo(0.47, 0.25)
-      ctx.stroke()
-    } else if (kind === 'gate') {
-      ctx.strokeRect(-0.76, -0.76, 1.52, 1.52)
-      if (!key) {
-        ctx.lineWidth = 0.22
-        for (const bar of [-0.37, 0, 0.37]) {
-          ctx.beginPath()
-          ctx.moveTo(bar, -0.68)
-          ctx.lineTo(bar, 0.68)
-          ctx.stroke()
-        }
-      } else {
-        ctx.globalAlpha *= 0.62
-        ctx.fillRect(-0.64, -0.64, 0.21, 1.28)
-      }
-    } else {
-      const boost = kind === 'boost'
-      if (boost) {
-        ctx.fillStyle = `rgba(153, 243, 77, ${0.26 + 0.12 * Math.sin(time / 115)})`
-        ctx.beginPath()
-        ctx.roundRect(-0.9, -0.75, 1.8, 1.5, 0.25)
-        ctx.fill()
-        ctx.rotate(Math.PI / 2)
-      } else if (kind === 'oneWay' || kind === 'conveyor') {
-        ctx.rotate((tile.direction * Math.PI) / 2)
-      }
-      ctx.lineWidth = 0.19
-      ctx.beginPath()
-      if (kind === 'oneWay') {
-        ctx.moveTo(0, -0.61)
-        ctx.lineTo(0, 0.72)
-      }
-      for (const offset of kind === 'oneWay' ? [-0.3] : [-0.39, 0.29]) {
-        ctx.moveTo(-0.5, offset + 0.26)
-        ctx.lineTo(0, offset - 0.25)
-        ctx.lineTo(0.5, offset + 0.26)
-      }
-      if (kind === 'conveyor') {
-        ctx.moveTo(-0.65, 0.84)
-        ctx.lineTo(0.65, 0.84)
-      }
-      ctx.stroke()
-    }
-    ctx.restore()
-  }
 
   function paintTrapTags(tags: TrapTag[]) {
     if (!tags.length) return
@@ -724,14 +741,22 @@ export function createBoard(
       const fogState = fogCells?.[index]
       if (fogState === 0) continue
       const point = gridPoint(maze, index)
+      if (point.x < origin || point.y < origin) continue
+      const center = coordinates(point)
       if (lightsOut) {
         const distance = Math.hypot(point.x - position.x, point.y - position.y)
         ctx.globalAlpha = Math.max(0.24, 1 - distance / LIGHT_RADIUS)
       } else if (fogState === 1) ctx.globalAlpha = 0.32
-      paintTile(index, tile, reduced ? 0 : time, playerTrail.key)
+      paintTile(
+        ctx,
+        tile,
+        center,
+        Math.min(TILE_RADIUS, cell * 0.43),
+        reduced ? 0 : time,
+        playerTrail.key,
+      )
       const name = signatures.get(index)
-      if (name && point.x >= origin && point.y >= origin)
-        tags.push({point: coordinates(point), name, alpha: ctx.globalAlpha})
+      if (name) tags.push({point: center, name, alpha: ctx.globalAlpha})
       ctx.globalAlpha = 1
     }
     paintTrapTags(tags)
