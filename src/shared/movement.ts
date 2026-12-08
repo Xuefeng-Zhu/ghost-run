@@ -17,6 +17,8 @@ export const startRunner = (maze: Maze): Runner => ({
   orbs: 0,
 })
 
+export const CELL_MS = 66
+
 export function orbBonus(orbs: number) {
   return ORB_BONUS_MS * ((orbs & 1) + ((orbs >> 1) & 1) + ((orbs >> 2) & 1))
 }
@@ -44,7 +46,7 @@ export function advance(
   if (!maze.elements) {
     const glide = traceCorridor(maze, runner.cell, direction)
     if (!glide) return null
-    const duration = (glide.path.length - 1) * 66
+    const duration = (glide.path.length - 1) * CELL_MS
     return {
       runner: {...runner, cell: glide.destination},
       segment: {
@@ -72,7 +74,8 @@ export function advance(
   while (true) {
     const tile = elements[cell]
     let effect: Arrival['effect']
-    end += tile?.kind === 'mud' ? 132 : tile?.kind === 'boost' ? 40 : 66
+    end +=
+      tile?.kind === 'mud' ? 2 * CELL_MS : tile?.kind === 'boost' ? 40 : CELL_MS
     if (tile?.kind === 'key' && !key) {
       key = true
       effect = 'key'

@@ -2,7 +2,7 @@ import {context, reddit, redis} from '@devvit/web/server'
 import type {T3} from '@devvit/web/shared'
 import {DAY_MS, utcDate} from '../shared/api.ts'
 import {mazeDay, mazeVersionForDate} from '../shared/maze.ts'
-import {type Puzzle, puzzleKey} from './db.ts'
+import {freezeDailyMaze, type Puzzle, puzzleKey} from './db.ts'
 
 type DailyPost = {id: T3; url: string}
 type Publication = DailyPost | {pending: true}
@@ -34,7 +34,11 @@ export async function createDailyPost(
   date = utcDate(),
 ): Promise<DailyPost | null> {
   const existing = await getDailyPost(date)
-  if (existing) return existing
+  if (existing) {
+    const raw = await redis.get(puzzleKey(existing.id))
+    if (raw) await freezeDailyMaze(JSON.parse(raw))
+    return existing
+  }
 
   // The lease exceeds Devvit's 30-second request lifetime. Keep it on failure
   // so a retry can find a post whose submit call timed out after publishing it.
@@ -75,6 +79,7 @@ export async function createDailyPost(
     }
   }
 
+  await freezeDailyMaze(puzzle)
   if (!post) {
     await redis.set(key, JSON.stringify({pending: true} satisfies Publication))
     const created = await reddit.submitCustomPost({

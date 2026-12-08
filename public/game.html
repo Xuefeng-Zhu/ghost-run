@@ -107,6 +107,7 @@
             </div>
           </div>
           <p class="crown-line" id="lobby-crown" hidden></p>
+          <p class="trap-line" id="lobby-traps" hidden></p>
           <ul class="ghost-list" id="lobby-ghosts"></ul>
           <p class="empty-field" id="empty-field" hidden></p>
         </section>
@@ -119,6 +120,14 @@
             Practice
           </button>
         </div>
+        <button
+          class="button secondary trap-cta"
+          id="lobby-place-trap"
+          type="button"
+          hidden
+        >
+          Place your trap for tomorrow
+        </button>
         <p class="ranked-note" id="ranked-note"></p>
         <a class="next-maze-link" id="lobby-next" href="/" hidden
           >Open today’s maze</a
@@ -215,6 +224,7 @@
           </dl>
           <div class="result-ghosts">
             <p class="crown-line" id="result-crown" role="status" hidden></p>
+            <p class="trap-line" id="result-trap" hidden></p>
             <div>
               <strong id="ghost-count"></strong
               ><span
@@ -255,6 +265,14 @@
             <p class="share-status" id="share-status" role="status"></p>
           </div>
         </div>
+        <button
+          class="button secondary trap-cta"
+          id="result-place-trap"
+          type="button"
+          hidden
+        >
+          Place your trap for tomorrow
+        </button>
         <div class="result-bottom">
           <button class="button secondary" id="again" type="button">
             Practice again

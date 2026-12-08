@@ -10,6 +10,7 @@ import {
   type StartedRun,
   type Today,
 } from '../shared/api.ts'
+import type {TrapBoard, TrapChoice} from '../shared/traps.ts'
 
 async function request<T>(endpoint: string, body?: object): Promise<T> {
   const response = await fetch(
@@ -39,3 +40,6 @@ export const submitResult = (input: FinishInput) =>
 export const abandonRun = (input: RunRef) => request(Endpoint.Leave, input)
 export const postResult = (input: RunRef) =>
   request<ShareResponse>(Endpoint.Share, input)
+export const getTrapBoard = () => request<TrapBoard>(Endpoint.Traps)
+export const saveTrap = (choice: TrapChoice) =>
+  request<TrapBoard>(Endpoint.Traps, choice)

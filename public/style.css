@@ -22,6 +22,142 @@
   display: none !important;
 }
 
+.trap-line {
+  margin: 0 0 8px;
+  color: var(--violet);
+  overflow-wrap: anywhere;
+  font: 650 11px / 1.4 var(--mono);
+}
+
+.button.trap-cta {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.trap-dialog {
+  width: min(420px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+  border: 1px solid #635181;
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.trap-dialog::backdrop {
+  background: #090710d9;
+}
+
+.trap-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.trap-dialog h2 {
+  margin: 0;
+  font-size: clamp(19px, 6vw, 25px);
+}
+
+.trap-date,
+.trap-help,
+.trap-status {
+  color: var(--muted);
+  font: 600 12px / 1.4 var(--mono);
+}
+
+.trap-date {
+  margin: 0 0 10px;
+  color: var(--violet);
+}
+
+.trap-date:empty,
+.trap-status:empty {
+  display: none;
+}
+
+.trap-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.trap-options label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font: 650 11px / 1.2 var(--mono);
+}
+
+.trap-options select {
+  min-height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 5px;
+  background: var(--night);
+  color: var(--text);
+  font:
+    600 16px / 1.2 Arial,
+    sans-serif;
+}
+
+.trap-board {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid #635181;
+  border-radius: 8px;
+  background: var(--night);
+}
+
+.trap-board canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+.trap-cells {
+  position: absolute;
+  /* Match the full-board preview inset in createBoard. */
+  inset: 2px;
+  display: grid;
+  grid-template: repeat(var(--maze-size), 1fr) / repeat(var(--maze-size), 1fr);
+}
+
+.trap-cells button {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.trap-cells button[aria-disabled='true'] {
+  cursor: default;
+}
+
+.trap-cells button:is(:hover, :focus-visible)[aria-disabled='false'] {
+  background: #c9b6ff50;
+}
+
+.trap-cells button:focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: -2px;
+}
+
+.trap-cells button[aria-pressed='true'] {
+  background: #deff8373;
+  box-shadow: inset 0 0 0 2px var(--lime);
+}
+
+.trap-dialog .primary {
+  width: 100%;
+  margin-top: 10px;
+}
+
 html,
 body {
   margin: 0;

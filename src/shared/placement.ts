@@ -8,7 +8,7 @@ import {
   traceCorridor,
 } from './grid.ts'
 import type {Maze} from './maze.ts'
-import {fastestRoute, isRecoverable} from './routes.ts'
+import {fastestRoute, isRecoverable, minimumRouteInputs} from './routes.ts'
 
 type Branch = {cell: number; anchor: number; depth: number}
 type Shortcut = Branch & {target: number; direction: number; saved: number}
@@ -210,7 +210,7 @@ export function placeElements(
   // Require at least one positive effect or shortcut on the fastest route.
   // Mud and ice can also make an otherwise direct corridor worth avoiding.
   const best = fastestRoute(maze)
-  if (!best || best.turns.length < Math.floor((maze.size * 2) / 3)) return null
+  if (!best || best.turns.length < minimumRouteInputs(maze.size)) return null
   return best.turns.some(
     ({segment}) =>
       segment.arrivals?.some(

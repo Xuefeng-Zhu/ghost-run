@@ -13,14 +13,18 @@ import {
   resultShareText,
   type StartedRun,
   type Today,
+  trapAuthorsLine,
+  trapCostLine,
 } from '../shared/api.ts'
 import {
   BRANCHING_MAZE_VERSION,
   ELEMENTS_MAZE_VERSION,
   generateMaze,
+  mazeVersionForDate,
   solveMaze,
 } from '../shared/maze.ts'
 import {COUNTDOWN_MS, replayRun} from '../shared/replay.ts'
+import type {TrapBoard} from '../shared/traps.ts'
 import {routeLog} from '../test/route-log.ts'
 import {puzzleKey} from './db.ts'
 import {onReq} from './server.ts'
@@ -34,7 +38,12 @@ type SetOptions = Parameters<typeof redis.set>[2]
 const date = '2026-12-07'
 const postId = 't3_maze'
 const olderPost = 't3_archive'
-const ids = {alice: 't2_alice', bob: 't2_bob'} as const
+const ids = {
+  alice: 't2_alice',
+  bob: 't2_bob',
+  carol: 't2_carol',
+  dave: 't2_dave',
+} as const
 const values = new Map<string, {value: string; expires?: number}>()
 const sets = new Map<string, Map<string, number>>()
 const versions = new Map<string, number>()
@@ -103,11 +112,9 @@ const server = createServer(async (req, rsp) => {
   const userId: T2 | undefined =
     user === 'guest'
       ? undefined
-      : user === 'bob'
-        ? ids.bob
-        : user === 'carol'
-          ? 't2_carol'
-          : ids.alice
+      : user === 'bob' || user === 'carol' || user === 'dave'
+        ? ids[user]
+        : ids.alice
   const selectedPost = req.headers['x-test-post']
   assert.ok(typeof selectedPost === 'string' && selectedPost.startsWith('t3_'))
   const context: Context = {
@@ -125,7 +132,9 @@ const server = createServer(async (req, rsp) => {
           ? 'Bob'
           : user === 'carol'
             ? 'Carol'
-            : 'Alice',
+            : user === 'dave'
+              ? 'Dave'
+              : 'Alice',
     commentId: undefined,
     postData: undefined,
     loid: undefined,
@@ -260,7 +269,7 @@ beforeEach(() => {
 afterEach(() => mock.timers.reset())
 
 type Options = {
-  user?: 'alice' | 'bob' | 'carol' | 'guest'
+  user?: keyof typeof ids | 'guest'
   post?: T3
   payload?: object
 }
@@ -304,6 +313,321 @@ async function finish(
     }),
   )
 }
+
+function setDailyDate(date: string, post: T3 = postId) {
+  mock.timers.setTime(Date.parse(date))
+  write(
+    puzzleKey(post),
+    JSON.stringify({date, version: mazeVersionForDate(date)}),
+  )
+}
+
+async function finishRanked(user: keyof typeof ids, pause = 0) {
+  const run = await start('ranked', {user})
+  const replay = routeLog(run.maze, pause)
+  mock.timers.tick(COUNTDOWN_MS + replay.elapsedMs)
+  return finish(run.attemptId, 'ranked', replay.log, {user})
+}
+
+function submitTrap(payload: object, user: Options['user'] = 'alice') {
+  return request(Endpoint.Traps, {payload, user})
+}
+
+test('trap placement starts on December 9 and requires an accepted ranked finish', async () => {
+  setDailyDate('2026-12-08')
+  assert.equal((await finishRanked('alice')).trapAccess, undefined)
+  assert.equal((await submitTrap({kind: 'boost', cells: [2]})).status, 409)
+  setDailyDate('2026-12-10', olderPost)
+  assert.equal(
+    (await request(Endpoint.Traps, {post: olderPost, user: 'guest'})).status,
+    401,
+  )
+  const practice = await start('practice', {post: olderPost})
+  const replay = routeLog(practice.maze)
+  mock.timers.tick(COUNTDOWN_MS + replay.elapsedMs)
+  await finish(practice.attemptId, 'practice', replay.log, {post: olderPost})
+  assert.equal((await request(Endpoint.Traps, {post: olderPost})).status, 403)
+  const ranked = await start('ranked', {post: olderPost})
+  assert.equal((await request(Endpoint.Traps, {post: olderPost})).status, 403)
+  const rankedReplay = routeLog(ranked.maze)
+  mock.timers.tick(COUNTDOWN_MS + rankedReplay.elapsedMs)
+  assert.equal(
+    (
+      await finish(ranked.attemptId, 'ranked', rankedReplay.log, {
+        post: olderPost,
+      })
+    ).trapAccess,
+    'available',
+  )
+})
+
+test('trap submission validates cells, weekday kinds, solvability and score bounds', async () => {
+  setDailyDate('2026-12-10')
+  await finishRanked('alice')
+  const {maze, kinds} = await json<TrapBoard>(request(Endpoint.Traps))
+  assert.deepEqual(maze, generateMaze('2026-12-11'))
+  assert.deepEqual(kinds, ['portal', 'boost', 'ice', 'conveyor'])
+  assert.equal(read('ghost-run:maze:2026-12-11'), undefined)
+  const occupied = Number(Object.keys(maze.elements ?? {})[0])
+  for (const cell of [
+    maze.start,
+    1,
+    maze.size,
+    maze.exit,
+    maze.exit - 1,
+    maze.exit - maze.size,
+    occupied,
+  ]) {
+    const response = await submitTrap({kind: 'boost', cells: [cell]})
+    assert.equal(response.status, 422)
+    assert.match((await response.json()).error, /away from the start and exit/)
+  }
+  for (const [kind, cells, message] of [
+    ['mud', [2], /tomorrow’s set/],
+    ['portal', [2, 2], /two different cells/],
+    ['portal', [3, 20], /runner stuck/],
+    ['portal', [2, 3], /changes the fastest time too much/],
+  ] as const) {
+    const response = await submitTrap({kind, cells})
+    assert.equal(response.status, 422)
+    assert.match((await response.json()).error, message)
+  }
+  const placed = await json<TrapBoard>(
+    submitTrap({kind: 'portal', cells: [2, 21], name: 'Forged'}),
+  )
+  assert.equal(placed.access, 'placed')
+  assert.deepEqual(placed.maze.traps, [
+    {kind: 'portal', cells: [2, 21], name: 'Alice'},
+  ])
+  assert.deepEqual(placed.maze.elements?.[2], {
+    kind: 'portal',
+    to: 21,
+    group: 2,
+  })
+  assert.deepEqual(placed.maze.elements?.[21], {
+    kind: 'portal',
+    to: 2,
+    group: 2,
+  })
+  await finishRanked('bob')
+  const together = await submitTrap({kind: 'portal', cells: [7, 18]}, 'bob')
+  assert.equal(together.status, 422)
+  assert.match(
+    (await together.json()).error,
+    /changes the fastest time too much/,
+  )
+})
+
+test('three placements are exclusive and an overtaken runner immediately loses their slot', async () => {
+  setDailyDate('2026-12-09')
+  await finishRanked('alice')
+  await finishRanked('bob', 50)
+  await finishRanked('carol', 100)
+  synchronizeCommits = true
+  const copies = await Promise.all([
+    submitTrap({kind: 'boost', cells: [2]}),
+    submitTrap({kind: 'boost', cells: [2]}),
+  ])
+  assert.deepEqual(copies.map(response => response.status).sort(), [200, 409])
+  assert.equal(conflicts, 1)
+  assert.equal(
+    (await submitTrap({kind: 'boost', cells: [2]}, 'bob')).status,
+    422,
+  )
+  await json(submitTrap({kind: 'boost', cells: [3]}, 'bob'))
+  await json(submitTrap({kind: 'boost', cells: [4]}, 'carol'))
+  assert.equal(
+    (await submitTrap({kind: 'boost', cells: [4]}, 'dave')).status,
+    403,
+  )
+
+  assert.equal((await finishRanked('dave', 75)).trapAccess, 'available')
+  assert.equal((await request(Endpoint.Traps, {user: 'carol'})).status, 403)
+  assert.equal(
+    (await json<Preview>(request(Endpoint.Preview, {user: 'carol'})))
+      .trapAccess,
+    undefined,
+  )
+  const available = await json<TrapBoard>(
+    request(Endpoint.Traps, {user: 'dave'}),
+  )
+  assert.equal(available.maze.elements?.[4], undefined)
+  await json(submitTrap({kind: 'boost', cells: [4]}, 'dave'))
+  assert.equal(
+    (await json<Preview>(request(Endpoint.Preview, {user: 'dave'}))).trapAccess,
+    'placed',
+  )
+  assert.equal(read('ghost-run:maze:2026-12-10'), undefined)
+
+  setDailyDate('2026-12-10', olderPost)
+  const preview = await json<Preview>(
+    request(Endpoint.Preview, {post: olderPost, user: 'guest'}),
+  )
+  assert.deepEqual(preview.trapAuthors, ['Alice', 'Bob', 'Dave'])
+  assert.equal(
+    trapAuthorsLine(preview.trapAuthors, preview.date),
+    "Today's traps by u/Alice, u/Bob, u/Dave",
+  )
+  assert.equal(preview.maze.traps?.length, 3)
+  assert.equal(read('traps:2026-12-10'), undefined)
+  assert.equal(
+    (await submitTrap({kind: 'boost', cells: [5]}, 'dave')).status,
+    409,
+  )
+})
+
+test('a playoff tie uses the leaderboard’s first three slots, even when four runners share rank one', async () => {
+  setDailyDate('2026-12-09')
+  await finishRanked('alice')
+  await finishRanked('bob')
+  await finishRanked('dave')
+  await json(submitTrap({kind: 'boost', cells: [2]}, 'dave'))
+  const carol = await finishRanked('carol')
+  assert.equal(carol.rank, 1)
+  assert.equal(carol.trapAccess, 'available')
+  const dave = await json<Today>(request(Endpoint.Today, {user: 'dave'}))
+  assert.equal(dave.rankedResult?.rank, 1)
+  assert.equal(dave.trapAccess, undefined)
+  assert.equal(
+    (await json<TrapBoard>(request(Endpoint.Traps, {user: 'carol'}))).maze
+      .traps,
+    undefined,
+  )
+})
+
+test('a first maze request racing a placement freezes one consistent version', async () => {
+  setDailyDate('2026-12-09')
+  await finishRanked('alice')
+  const date = '2026-12-10'
+  write(
+    puzzleKey(olderPost),
+    JSON.stringify({date, version: ELEMENTS_MAZE_VERSION}),
+  )
+  synchronizeCommits = true
+  const [placement, preview] = await Promise.all([
+    submitTrap({kind: 'boost', cells: [2]}),
+    json<Preview>(request(Endpoint.Preview, {user: 'guest', post: olderPost})),
+  ])
+  assert.equal(conflicts, 1)
+  if (placement.ok) {
+    assert.deepEqual(preview.trapAuthors, ['Alice'])
+    assert.equal(preview.maze.elements?.[2]?.kind, 'boost')
+  } else {
+    assert.equal(placement.status, 409)
+    assert.deepEqual(preview.maze, generateMaze(date))
+  }
+  assert.equal((await request(Endpoint.Traps)).status, 403)
+  assert.deepEqual(
+    (
+      await json<Preview>(
+        request(Endpoint.Preview, {user: 'guest', post: olderPost}),
+      )
+    ).maze,
+    preview.maze,
+  )
+})
+
+test('cron freezes signed layouts for ranked replays and ghosts, even after a late overtaking finish', async () => {
+  const source = '2026-12-11'
+  const target = '2026-12-12'
+  setDailyDate(source)
+  await finishRanked('alice')
+  await finishRanked('bob', 50)
+  await finishRanked('carol', 100)
+  await json(submitTrap({kind: 'mud', cells: [2]}, 'carol'))
+  mock.timers.setTime(Date.parse(target) - 1000)
+  const late = await start('ranked', {user: 'dave'})
+  const lateReplay = routeLog(late.maze, 75)
+  mock.timers.setTime(Date.parse(target))
+  await json(request(Endpoint.OnDailyPost, {payload: {}}))
+  const post = published[0]?.id
+  assert.ok(post)
+  assert.ok(
+    read(`ghost-run:maze:${target}`),
+    'cron froze the maze before a player requested it',
+  )
+  mock.timers.tick(COUNTDOWN_MS + lateReplay.elapsedMs)
+  const lateResult = await finish(late.attemptId, 'ranked', lateReplay.log, {
+    user: 'dave',
+  })
+  assert.equal(lateResult.rank, 3)
+  assert.equal(lateResult.trapAccess, undefined)
+
+  const preview = await json<Preview>(request(Endpoint.Preview, {post}))
+  assert.deepEqual(preview.trapAuthors, ['Carol'])
+  assert.equal(
+    preview.maze.traps,
+    undefined,
+    'the locked preview hides the daily layout',
+  )
+  const guest = await json<Today>(
+    request(Endpoint.Today, {post, user: 'guest'}),
+  )
+  assert.deepEqual(guest.maze?.traps, [
+    {kind: 'mud', cells: [2], name: 'Carol'},
+  ])
+  const ranked = await start('ranked', {post})
+  assert.deepEqual(ranked.maze, guest.maze)
+  const base = generateMaze(target)
+  const signed = routeLog(ranked.maze)
+  const unsigned = routeLog(base)
+  assert.equal(signed.timeMs, unsigned.timeMs + 66)
+  mock.timers.tick(COUNTDOWN_MS + signed.elapsedMs)
+  const wrong = await request(Endpoint.Finish, {
+    post,
+    payload: {mode: 'ranked', attemptId: ranked.attemptId, log: unsigned.log},
+  })
+  assert.equal(wrong.status, 422)
+  const result = await finish(ranked.attemptId, 'ranked', signed.log, {post})
+  assert.equal(result.timeMs, signed.timeMs)
+  assert.deepEqual(result.trapCost, {name: 'Carol', kind: 'mud', timeMs: 66})
+  assert.equal(trapCostLine(result), "u/Carol's mud cost you 0.07s")
+  assert.equal(
+    trapCostLine({...result, trapCost: {...result.trapCost, timeMs: 594}}),
+    "u/Carol's mud cost you 0.6s",
+  )
+  const second = await start('ranked', {post, user: 'bob'})
+  assert.deepEqual(second.maze, ranked.maze)
+  assert.equal(
+    replayRun(second.maze, second.opponents[0]?.log).timeMs,
+    result.timeMs,
+  )
+  assert.equal((await start('practice', {post})).maze.traps, undefined)
+
+  mock.timers.tick(DAY_MS)
+  const archive = await start('practice', {post})
+  assert.deepEqual(archive.maze, base)
+  assert.deepEqual(archive.opponents, [])
+  mock.timers.tick(COUNTDOWN_MS + unsigned.elapsedMs)
+  const practice = await finish(archive.attemptId, 'practice', unsigned.log, {
+    post,
+  })
+  assert.equal(trapCostLine(practice), '')
+  const receipt = await json<Today>(request(Endpoint.Today, {post}))
+  assert.deepEqual(receipt.maze, ranked.maze)
+  assert.deepEqual(receipt.rankedResult?.trapCost, result.trapCost)
+})
+
+test('frozen days without placements keep their generated layouts, previews and replay times', async () => {
+  for (const [date, post] of [
+    ['2026-12-09', postId],
+    ['2026-12-10', olderPost],
+  ] as const) {
+    setDailyDate(date, post)
+    const base = generateMaze(date)
+    const preview = await json<Preview>(request(Endpoint.Preview, {post}))
+    assert.deepEqual(preview.maze, generateMaze(date, 3, 'preview'))
+    assert.equal(trapAuthorsLine(preview.trapAuthors, date), '')
+    assert.deepEqual(JSON.parse(read(`ghost-run:maze:${date}`) ?? 'null'), base)
+    const run = await start('ranked', {post})
+    assert.deepEqual(run.maze, base)
+    const replay = routeLog(base)
+    mock.timers.tick(COUNTDOWN_MS + replay.elapsedMs)
+    const result = await finish(run.attemptId, 'ranked', replay.log, {post})
+    assert.equal(result.timeMs, replay.timeMs)
+    assert.equal(trapCostLine(result), '')
+  }
+})
 
 test('guests see the daily maze and can only tour it locally', async () => {
   const maze = generateMaze(date)

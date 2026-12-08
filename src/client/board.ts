@@ -9,6 +9,8 @@ import {
 import type {DailyQuirk} from './quirks.ts'
 
 type Point = {x: number; y: number}
+type Box = Point & {w: number; h: number}
+type TrapTag = {point: Point; name: string; alpha: number}
 type TrailPoint = Point & {at: number; warp?: boolean}
 type VisibleGhost = {ghost: Ghost; point: Point; color: string}
 export type RacingGhost = Ghost & {
@@ -317,6 +319,11 @@ export function createBoard(
     index: Number(index),
     tile,
   }))
+  const signatures = new Map(
+    maze.traps?.flatMap(({cells, name}) =>
+      cells.map(cell => [cell, name] as const),
+    ),
+  )
 
   function paintTile(index: number, tile: Tile, time: number, key: boolean) {
     const point = gridPoint(maze, index)
@@ -335,7 +342,10 @@ export function createBoard(
     ctx.strokeStyle = ctx.fillStyle = ink
 
     if (kind === 'portal') {
-      const color = ['#bd9bff', '#64e1ff', '#ff8bcc'][tile.group] ?? ink
+      const color =
+        ['#bd9bff', '#64e1ff', '#ff8bcc', '#f7ba70', '#a2e994', '#f1ef86'][
+          tile.group
+        ] ?? ink
       ctx.fillStyle = `${color}43`
       ctx.beginPath()
       ctx.arc(0, 0, 0.86, 0, Math.PI * 2)
@@ -348,8 +358,9 @@ export function createBoard(
         ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r)
       }
       ctx.stroke()
-      for (let dot = 0; dot <= tile.group; dot++)
-        ctx.fillRect((dot - tile.group / 2) * 0.3 - 0.07, 0.79, 0.14, 0.13)
+      const dots = tile.group % 3
+      for (let dot = 0; dot <= dots; dot++)
+        ctx.fillRect((dot - dots / 2) * 0.3 - 0.07, 0.79, 0.14, 0.13)
     } else if (kind === 'mud') {
       ctx.fillStyle = '#8a5037'
       ctx.beginPath()
@@ -435,6 +446,53 @@ export function createBoard(
         ctx.lineTo(0.65, 0.84)
       }
       ctx.stroke()
+    }
+    ctx.restore()
+  }
+
+  function paintTrapTags(tags: TrapTag[]) {
+    if (!tags.length) return
+    const boxes: Box[] = []
+    ctx.save()
+    ctx.font = '650 9px ui-monospace, monospace'
+    ctx.textBaseline = 'middle'
+    for (const {
+      point: {x, y},
+      name,
+      alpha,
+    } of tags) {
+      const label = `u/${name}`
+      const w = Math.min(width - 4, Math.ceil(ctx.measureText(label).width) + 8)
+      const h = 13
+      const left = Math.max(2, Math.min(width - w - 2, x - w / 2))
+      const gap = Math.min(12, cell / 2)
+      const top =
+        [y + gap, y - gap - h, y + gap + h + 2, y - gap - 2 * h - 2]
+          .map(value => Math.max(2, Math.min(width - h - 2, value)))
+          .find(value =>
+            boxes.every(
+              box =>
+                left >= box.x + box.w + 2 ||
+                left + w + 2 <= box.x ||
+                value >= box.y + box.h + 2 ||
+                value + h + 2 <= box.y,
+            ),
+          ) ?? Math.max(2, Math.min(width - h - 2, y + gap))
+      boxes.push({x: left, y: top, w, h})
+      ctx.globalAlpha = alpha
+      ctx.strokeStyle = '#d8b6ff'
+      ctx.lineWidth = 0.7
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+      ctx.lineTo(x, top > y ? top : top + h)
+      ctx.stroke()
+      ctx.fillStyle = '#211735'
+      ctx.beginPath()
+      ctx.roundRect(left, top, w, h, 3)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = '#f2ddff'
+      ctx.fillText(label, left + 4, top + h / 2 + 0.5, w - 8)
     }
     ctx.restore()
   }
@@ -660,6 +718,7 @@ export function createBoard(
     marker(ctx, maze.exit, true)
     if (lightsOut) paintLight(position)
 
+    const tags: TrapTag[] = []
     for (const {index, tile} of tiles) {
       if (playerTrail.collected.has(index)) continue
       const fogState = fogCells?.[index]
@@ -670,8 +729,12 @@ export function createBoard(
         ctx.globalAlpha = Math.max(0.24, 1 - distance / LIGHT_RADIUS)
       } else if (fogState === 1) ctx.globalAlpha = 0.32
       paintTile(index, tile, reduced ? 0 : time, playerTrail.key)
+      const name = signatures.get(index)
+      if (name && point.x >= origin && point.y >= origin)
+        tags.push({point: coordinates(point), name, alpha: ctx.globalAlpha})
       ctx.globalAlpha = 1
     }
+    paintTrapTags(tags)
     const visibleGhosts: VisibleGhost[] = []
     const distantGhosts: VisibleGhost[] = []
     for (const [index, ghost] of ghosts.entries()) {

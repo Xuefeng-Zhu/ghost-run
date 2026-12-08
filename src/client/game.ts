@@ -11,6 +11,8 @@ import {
   resultShareText,
   type Today,
   timeText,
+  trapAuthorsLine,
+  trapCostLine,
   utcDate,
 } from '../shared/api.ts'
 import {ELEMENT_INFO, elementKinds, ORB_BONUS_MS} from '../shared/elements.ts'
@@ -25,6 +27,7 @@ import {
   type Segment,
   segmentProgress,
 } from '../shared/replay.ts'
+import {costliestTrap, type TrapAccess} from '../shared/traps.ts'
 import {
   type BoardFrame,
   createBoard,
@@ -43,6 +46,7 @@ import {
 } from './fetch.ts'
 import {type DailyQuirk, dailyQuirk, quirkDirection} from './quirks.ts'
 import {createSound} from './sound.ts'
+import {installTrapDialog, updateTrapButton} from './trap-dialog.ts'
 
 type Race = {
   attemptId: string
@@ -96,6 +100,10 @@ const controls = Array.from(
 const retry = element('retry', HTMLButtonElement)
 const lobbyNext = element('lobby-next', HTMLAnchorElement)
 const resultNext = element('next-maze', HTMLAnchorElement)
+const trapButtons = [
+  element('lobby-place-trap', HTMLButtonElement),
+  element('result-place-trap', HTMLButtonElement),
+]
 const screenParts: Record<'loading' | 'home' | 'race' | 'result', string[]> = {
   loading: [],
   home: ['intro', 'map-meta', 'board-slot', 'home-controls'],
@@ -134,6 +142,13 @@ let hasSteered = false
 try {
   hasSteered = localStorage.getItem('ghost-run:steered') === 'true'
 } catch {}
+
+function setTrapAccess(access?: TrapAccess) {
+  today.trapAccess = access
+  for (const button of trapButtons) updateTrapButton(button, access)
+}
+
+installTrapDialog(trapButtons, setTrapAccess)
 
 function setScreen(screen: keyof typeof screenParts) {
   if (screen !== 'result') {
@@ -175,6 +190,8 @@ function withSmall(element: HTMLElement, value: string, detail: string) {
 
 function nextMazeClock() {
   const now = new Date()
+  if (today?.trapAccess && today.date !== utcDate(now.getTime()))
+    setTrapAccess()
   const next = new Date(now)
   next.setUTCHours(24, 0, 0, 0)
   const seconds = Math.ceil((next.getTime() - now.getTime()) / 1000)
@@ -288,6 +305,7 @@ function present(
   {lobby = false, focus = true}: PresentOptions = {},
 ) {
   today = data
+  setTrapAccess(data.trapAccess)
   element('date', HTMLTimeElement).dateTime = data.date
   element('date').textContent = dateLabel.format(new Date(data.date))
   if (data.maze && data.rankedResult && !lobby) {
@@ -308,6 +326,9 @@ function present(
   const crownLine = element('lobby-crown')
   crownLine.hidden = !crown
   crownLine.textContent = crown ? crownHolderLine(crown) : ''
+  const traps = element('lobby-traps')
+  traps.textContent = trapAuthorsLine(data.trapAuthors, data.date)
+  traps.hidden = !traps.textContent
   element('lobby-best').textContent =
     leader && !crown ? `Best ${timeText(leader.timeMs)}s` : ''
   ghostList(element('lobby-ghosts'), ghosts.slice(0, 3))
@@ -756,7 +777,8 @@ function tick(now: number) {
 }
 
 function finishTour(completed: Race, log: string): RunResult {
-  const timeMs = replayRun(completed.maze, log).timeMs
+  const {timeMs, segments} = replayRun(completed.maze, log)
+  const trapCost = costliestTrap(completed.maze, segments)
   const personalBest = !guestBest || timeMs < guestBest.timeMs
   if (personalBest) guestBest = {name: 'Your PB', personal: true, timeMs, log}
   return {
@@ -764,6 +786,7 @@ function finishTour(completed: Race, log: string): RunResult {
     date: today.date,
     mode: 'practice',
     timeMs,
+    ...(trapCost && {trapCost}),
     personalBest,
     rank: 0,
     total: today.community.total,
@@ -811,6 +834,7 @@ async function saveRace(completed: Race, fresh = false) {
         rankedResult: result,
         rankedReplay: log,
       }
+      setTrapAccess(result.trapAccess)
     }
     race = undefined
     showResult(result, completed.maze, log, {fresh: true})
@@ -891,6 +915,9 @@ function showResult(
   crown.textContent = crownLine
   crown.hidden = !crownLine
   crown.classList.toggle('crown-taken', fresh && result.crown?.kind === 'taken')
+  const trap = element('result-trap')
+  trap.textContent = trapCostLine(result)
+  trap.hidden = !trap.textContent
   element('ghost-count').textContent = ghostLine
   const beaten = result.beaten.map(ghost => ({
     ...ghost,
@@ -1069,6 +1096,17 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && race?.startsAt === undefined && race)
     race.phaseAt = null
   if (!document.hidden) nextMazeClock()
+})
+window.addEventListener('focus', () => {
+  if (!today?.rankedResult || today.date !== utcDate() || changing || race)
+    return
+  const date = today.date
+  void getToday()
+    .then(data => {
+      if (today.date === date && date === utcDate())
+        setTrapAccess(data.trapAccess)
+    })
+    .catch(() => {})
 })
 
 ranked.addEventListener('click', () => {

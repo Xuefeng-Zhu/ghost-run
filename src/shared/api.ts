@@ -1,5 +1,6 @@
 import type {ElementKind} from './elements.ts'
 import type {Maze} from './maze.ts'
+import {TRAP_NAMES, type TrapAccess, type TrapCost} from './traps.ts'
 
 export const Endpoint = {
   Preview: '/api/preview',
@@ -8,6 +9,7 @@ export const Endpoint = {
   Finish: '/api/runs/finish',
   Leave: '/api/runs/leave',
   Share: '/api/runs/share',
+  Traps: '/api/traps',
   Next: '/api/next',
   OnAppInstall: '/internal/on/app/install',
   OnMenuNewPost: '/internal/on/menu/new-post',
@@ -54,12 +56,16 @@ export type RunResult = {
   beaten: GhostLabel[]
   raced: number
   crown?: CrownResult
+  trapCost?: TrapCost
+  trapAccess?: TrapAccess
 }
 export type Today = Pick<Maze, 'name' | 'size'> & {
   date: string
   streak: number
   rankedStatus: RankedStatus
   elementKinds?: ElementKind[]
+  trapAuthors?: string[]
+  trapAccess?: TrapAccess
   rankedResult: RunResult | null
   rankedReplay: string | null
 } & (
@@ -75,6 +81,8 @@ export type Preview = {
   total: number
   bestTimeMs: number | null
   crown?: CrownHolder
+  trapAuthors?: string[]
+  trapAccess?: TrapAccess
 }
 export type StartedRun = {
   attemptId: string
@@ -106,6 +114,18 @@ export function crownResultLine(result: RunResult) {
   return result.crown.kind === 'taken'
     ? `Took the crown from u/${result.crown.from}`
     : 'Holding the crown'
+}
+
+export function trapAuthorsLine(authors: string[] | undefined, date: string) {
+  if (!authors?.length) return ''
+  return `${date === utcDate() ? "Today's traps" : 'Traps'} by ${authors.map(name => `u/${name}`).join(', ')}`
+}
+
+export function trapCostLine({trapCost}: RunResult) {
+  if (!trapCost) return ''
+  const {kind, name, timeMs} = trapCost
+  const seconds = (timeMs / 1000).toFixed(timeMs < 100 ? 2 : 1)
+  return `u/${name}'s ${TRAP_NAMES[kind]} cost you ${seconds}s`
 }
 
 export function resultShareText(result: RunResult) {

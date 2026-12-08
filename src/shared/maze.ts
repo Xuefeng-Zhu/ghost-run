@@ -1,6 +1,7 @@
 import type {Tile} from './elements.ts'
 import {DIRECTIONS, exits, move, neighbor, traceCorridor} from './grid.ts'
 import {placeElements} from './placement.ts'
+import type {SignedTrap} from './traps.ts'
 
 export {DIRECTIONS, directionBetween, exits, move} from './grid.ts'
 
@@ -16,6 +17,7 @@ export type Maze = {
   passages: number[]
   version?: typeof BRANCHING_MAZE_VERSION | typeof ELEMENTS_MAZE_VERSION
   elements?: Record<number, Tile>
+  traps?: SignedTrap[]
 }
 
 export type Path = [number, number, ...number[]]

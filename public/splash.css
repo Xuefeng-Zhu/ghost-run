@@ -103,3 +103,8 @@
 .splash-crown {
   margin: 0 0 10px;
 }
+
+.splash .trap-cta {
+  display: block;
+  padding-inline: 10px;
+}

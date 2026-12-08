@@ -12,6 +12,7 @@ import {
   utcDate,
 } from '../shared/api.ts'
 import {MAX_LOG_LENGTH} from '../shared/replay.ts'
+import {TRAP_NAMES, type TrapKind} from '../shared/traps.ts'
 import {
   abandonRun,
   beginRun,
@@ -19,6 +20,8 @@ import {
   getPreview,
   getRunResult,
   getToday,
+  getTrapBoard,
+  placeTrap,
   RunError,
 } from './db.ts'
 import {createDailyPost, getDailyPost} from './posts.ts'
@@ -70,6 +73,33 @@ async function route(req: IncomingMessage, rsp: ServerResponse): Promise<void> {
       return writeJson(
         rsp,
         await finishRun(postId, player, {...readRunRef(input), log: input.log}),
+      )
+    }
+    case `GET ${Endpoint.Traps}`: {
+      const postId = requirePost()
+      const player = await requirePlayer()
+      return writeJson(rsp, await getTrapBoard(postId, player.id))
+    }
+    case `POST ${Endpoint.Traps}`: {
+      const postId = requirePost()
+      const player = await requirePlayer()
+      const {kind, cells, direction} = await readInput(req)
+      if (
+        typeof kind !== 'string' ||
+        !Object.hasOwn(TRAP_NAMES, kind) ||
+        !Array.isArray(cells) ||
+        cells.length > 2 ||
+        !cells.every(cell => typeof cell === 'number') ||
+        (direction !== undefined && typeof direction !== 'number')
+      )
+        throw new RunError(400, 'Invalid trap placement.')
+      return writeJson(
+        rsp,
+        await placeTrap(postId, player, {
+          kind: kind as TrapKind,
+          cells,
+          direction,
+        }),
       )
     }
     case `POST ${Endpoint.Leave}`: {

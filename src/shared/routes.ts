@@ -15,6 +15,8 @@ type RouteNode = {
   turn?: {direction: number; segment: Segment; previous: RouteNode}
 }
 
+export const minimumRouteInputs = (size: number) => Math.floor((size * 2) / 3)
+
 function stateId({cell, key, orbs}: Runner) {
   return cell * 16 + Number(key) * 8 + orbs
 }
