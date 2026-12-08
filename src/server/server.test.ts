@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import type {AddressInfo} from 'node:net'
 import {after, afterEach, before, beforeEach, mock, test} from 'node:test'
-import {type Context, reddit, redis, runWithContext} from '@devvit/web/server'
+import {
+  type Context,
+  reddit,
+  redis,
+  context as requestContext,
+  runWithContext,
+} from '@devvit/web/server'
 import type {T2, T3} from '@devvit/web/shared'
 import {
   DAY_MS,
@@ -1263,4 +1269,83 @@ test('share posts the verified spoiler-free result once and supports copy fallba
   assert.match(comment.text, /Training maze/)
   assert.ok(!comment.text.includes('crown'))
   assert.ok(!comment.text.includes(log) && !comment.text.includes('spoiler'))
+})
+
+test('the community join is available only to signed-in players', async t => {
+  const subscribe = t.mock.method(
+    reddit,
+    'subscribeToCurrentSubreddit',
+    async () => {},
+  )
+  assert.deepEqual(
+    await json(request(Endpoint.CommunityJoin, {user: 'guest'})),
+    {
+      subreddit: null,
+      joined: false,
+    },
+  )
+  const response = await request(Endpoint.CommunityJoin, {
+    user: 'guest',
+    payload: {userId: ids.alice},
+  })
+  assert.equal(response.status, 401)
+  assert.equal(subscribe.mock.callCount(), 0)
+})
+
+test('joining uses the current Reddit context and remembers the confirmation across posts', async t => {
+  const subscribe = t.mock.method(
+    reddit,
+    'subscribeToCurrentSubreddit',
+    async () => {
+      assert.equal(requestContext.userId, ids.alice)
+      assert.equal(requestContext.subredditName, 'maze')
+    },
+  )
+  const available = {subreddit: 'maze', joined: false}
+  const joined = {subreddit: 'maze', joined: true}
+  assert.deepEqual(await json(request(Endpoint.CommunityJoin)), available)
+  assert.equal(subscribe.mock.callCount(), 0)
+  assert.deepEqual(
+    await json(
+      request(Endpoint.CommunityJoin, {
+        payload: {userId: ids.bob, subreddit: 'elsewhere'},
+      }),
+    ),
+    joined,
+  )
+  assert.deepEqual(
+    await json(request(Endpoint.CommunityJoin, {post: olderPost})),
+    joined,
+  )
+  assert.deepEqual(
+    await json(request(Endpoint.CommunityJoin, {user: 'bob'})),
+    available,
+  )
+  assert.deepEqual(
+    await json(request(Endpoint.CommunityJoin, {payload: {}})),
+    joined,
+  )
+  assert.equal(subscribe.mock.callCount(), 1)
+})
+
+test('an unsuccessful community join stays available for retry', async t => {
+  t.mock.method(console, 'error', () => {})
+  let unavailable = true
+  const subscribe = t.mock.method(
+    reddit,
+    'subscribeToCurrentSubreddit',
+    async () => {
+      if (unavailable) throw new Error('Reddit unavailable')
+    },
+  )
+  const join = () => request(Endpoint.CommunityJoin, {payload: {}})
+  const response = await join()
+  assert.equal(response.status, 502)
+  assert.deepEqual(await json(request(Endpoint.CommunityJoin)), {
+    subreddit: 'maze',
+    joined: false,
+  })
+  unavailable = false
+  assert.deepEqual(await json(join()), {subreddit: 'maze', joined: true})
+  assert.equal(subscribe.mock.callCount(), 2)
 })

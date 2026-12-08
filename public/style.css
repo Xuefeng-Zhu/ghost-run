@@ -945,6 +945,26 @@ button:disabled {
 .text-button:not(:disabled):hover {
   color: var(--text);
 }
+.join-row {
+  display: grid;
+  justify-items: center;
+}
+.join-row:has(button[hidden] + .join-status:empty) {
+  display: contents;
+}
+.join-status:empty {
+  position: absolute;
+}
+.join-row .text-button {
+  color: var(--violet);
+  font-weight: 700;
+}
+.join-status {
+  margin: 0;
+  color: var(--violet);
+  font-size: 12px;
+  text-align: center;
+}
 .replay-panel {
   display: grid;
   justify-items: center;

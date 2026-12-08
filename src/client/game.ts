@@ -38,8 +38,10 @@ import {element} from './dom.ts'
 import {
   abandonRun,
   beginRun,
+  getCommunityJoin,
   getNextPost,
   getToday,
+  joinCurrentCommunity,
   postResult,
   submitResult,
 } from './fetch.ts'
@@ -85,6 +87,8 @@ const home = element('home', HTMLButtonElement)
 const share = element('share', HTMLButtonElement)
 const shareLabel = element('share-label')
 const shareIcon = element('share-icon')
+const joinButton = element('join-community', HTMLButtonElement)
+const joinStatus = element('join-status')
 const rankedLabel = element('ranked-label')
 const manualShare = element('manual-share', HTMLTextAreaElement)
 const pass = element('pass')
@@ -129,6 +133,8 @@ let replayFrame: number
 let replayBoard: ReturnType<typeof createBoard> | undefined
 let finishReplay: ReturnType<typeof replayRun> | undefined
 let shownResult: RunResult
+let joinAttempt: Promise<void> | undefined
+let joinedUser: string | undefined
 let guestBest: Ghost | undefined
 let checkedNextAt = 0
 let hasSteered = false
@@ -879,6 +885,7 @@ function showResult(
   shareIcon.textContent = '↗'
   element('share-status').textContent = ''
   manualShare.hidden = true
+  void showCommunityJoin(result)
   replayButton.hidden = !log
   replayButton.textContent = 'Replay'
   replayButton.setAttribute('aria-expanded', 'false')
@@ -910,6 +917,56 @@ function showResult(
   }
   nextMazeClock()
   if (focus) element('result-title').focus({preventScroll: true})
+}
+
+function isShowingResult(result: RunResult) {
+  return shownResult === result && game.dataset.screen === 'result'
+}
+
+async function showCommunityJoin(result: RunResult) {
+  joinButton.hidden = true
+  joinStatus.textContent = ''
+  if (!today.user) return
+
+  try {
+    await joinAttempt
+    if (today.user?.id === joinedUser || !isShowingResult(result)) return
+    const {subreddit, joined} = await getCommunityJoin()
+    if (!subreddit || joined || !isShowingResult(result)) return
+    joinButton.textContent = `Join r/${subreddit}`
+    joinButton.hidden = false
+  } catch {
+    // A missing community prompt still leaves the result available.
+  }
+}
+
+async function joinCommunity(event: MouseEvent) {
+  const result = shownResult
+  const user = today.user
+  if (!user) return
+  joinButton.disabled = true
+  joinStatus.textContent = ''
+
+  try {
+    const allowed = await canRunAsUser(event)
+    if (!isShowingResult(result)) return
+    if (!allowed) {
+      joinStatus.textContent = 'Permission is needed to join here.'
+      return
+    }
+    const {joined} = await joinCurrentCommunity()
+    if (!joined) throw new Error('The join was not confirmed.')
+    joinedUser = user.id
+    if (isShowingResult(result)) {
+      joinButton.hidden = true
+      joinStatus.textContent = 'Joined ✓'
+    }
+  } catch {
+    if (isShowingResult(result))
+      joinStatus.textContent = 'Couldn’t join the community. Try again.'
+  } finally {
+    joinButton.disabled = false
+  }
 }
 
 async function copyShare(result: RunResult) {
@@ -1059,6 +1116,11 @@ home.addEventListener(
     }),
 )
 share.addEventListener('click', event => void shareScore(event))
+joinButton.addEventListener('click', event => {
+  joinAttempt ??= joinCommunity(event).finally(() => {
+    joinAttempt = undefined
+  })
+})
 retry.addEventListener('click', () => {
   if (race?.finishedAt !== undefined) void saveRace(race)
   else void load()

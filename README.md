@@ -14,6 +14,7 @@ The inline Reddit post shows a maze preview, the runner count, the fastest time,
 - Starting December 9, 2026 UTC, the first three runners on the accepted ranked leaderboard can select **Set a trap for tomorrow** on the finish card. Choose an element from tomorrow’s set and place it on the preview. Each runner gets one placement. If a faster finish pushes you out of the top three, your trap is withdrawn and the runner who takes your spot can place one. Ties follow leaderboard order.
 - The December 10, 2026 maze is the first that can carry signed traps. Look for the authors on the splash and the `u/name` tags on the tiles. The finish card shows the largest measured or estimated trap delay when you encounter one. Practice and training use unsigned mazes. Archived practice is solo when the ranked ghosts ran a signed layout.
 - The finish card shows your time, placement, streak, ghosts beaten, and a link to replay the finish. **Post to comments** shares a spoiler-free score from your Reddit account. If Reddit declines the action, the game offers clipboard or selectable text.
+- The finish card offers **Join r/…** to signed-in players and remembers successful joins made through the game. Reddit keeps membership private, so players who joined elsewhere may still see the prompt. [Devvit user actions](https://developers.reddit.com/docs/capabilities/server/userActions)
 - The sound toggle and first-turn hint remember their state on the device. Reduced motion disables decorative motion and haptics.
 
 ## Architecture
@@ -23,7 +24,7 @@ The inline Reddit post shows a maze preview, the runner count, the fastest time,
 - `src/server` uses the bare template’s Node HTTP server and Devvit request context for player identity and post scope. It claims one ranked attempt using Redis `SET NX`, checks replay moves and timing against the stored maze and server start, and calculates the finish time from the replay. A conditional Redis transaction saves the score, replay, finish receipt, and streak date together. Retrying a finish returns its saved receipt. Client input logs can describe a valid automated route, so replay validation cannot establish who entered the moves.
 - The install trigger, moderator menu, and `0 0 * * *` scheduler task share a publisher. It claims the UTC date in Redis, embeds the date and maze version in the custom post, and saves the post ID and its maze record. A retry checks for a matching recent post after an ambiguous publication. Ranked starts close at UTC midnight. A run started on time may finish within its session window.
 - Publication or the first daily maze request saves the full maze by UTC date. Ranked runs, validation, ghost playback and tours all use that snapshot. Tomorrow’s placement preview is provisional. The server checks that each remaining combination of traps leaves every reachable stop recoverable, stays within the difficulty floor, and changes the fastest score by at most 20% or 750 ms, whichever is smaller. [Signed trap details](TRAPS_DONE.md)
-- The inline entry is `default` and the expanded entry is `game`. Sharing uses `reddit.submitComment({runAs: 'USER'})` with `SUBMIT_COMMENT` permission. Reddit approval governs availability to players. [Devvit user actions](https://developers.reddit.com/docs/capabilities/server/userActions)
+- The inline entry is `default` and the expanded entry is `game`. Sharing uses `reddit.submitComment({runAs: 'USER'})` with `SUBMIT_COMMENT`. Joining uses `reddit.subscribeToCurrentSubreddit()` with `SUBSCRIBE_TO_SUBREDDIT`. Reddit approval governs availability to players. [Devvit user actions](https://developers.reddit.com/docs/capabilities/server/userActions)
 
 ## Redis keys
 
@@ -40,6 +41,7 @@ Keys live in the app installation’s Redis namespace.
 | `session:{postId}:{userId}:{attemptId}` | Expiring practice attempt and result receipt                                                  |
 | `streak:{userId}`                       | Sorted set of ranked finish dates scored by UTC day number                                    |
 | `shared:{postId}:{userId}:{attemptId}`  | Comment submission claim and receipt                                                          |
+| `joined:{subredditId}:{userId}`         | Successful join through the game                                                              |
 | `ghost-run:first-date`                  | UTC date of the first edition on this installation                                            |
 | `ghost-run:post:{date}`                 | Publication status or canonical post ID and URL                                               |
 | `ghost-run:publish-lock:{date}`         | Short lease shared by install, menu, and scheduler requests                                   |

@@ -9,6 +9,7 @@ export const Endpoint = {
   Finish: '/api/runs/finish',
   Leave: '/api/runs/leave',
   Share: '/api/runs/share',
+  CommunityJoin: '/api/community/join',
   Traps: '/api/traps',
   Next: '/api/next',
   OnAppInstall: '/internal/on/app/install',
@@ -93,6 +94,7 @@ export type StartedRun = {
 export type RunRef = {attemptId: string; mode: Mode}
 export type FinishInput = RunRef & {log: string}
 export type ShareResponse = {status: 'posted' | 'copy'}
+export type CommunityJoinStatus = {subreddit: string | null; joined: boolean}
 export type NextPost = {url: string | null}
 
 export function timeText(ms: number) {

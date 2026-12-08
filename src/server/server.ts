@@ -2,6 +2,7 @@ import type {IncomingMessage, ServerResponse} from 'node:http'
 import {context, reddit, redis, type TaskResponse} from '@devvit/web/server'
 import type {T3, TriggerResponse, UiResponse} from '@devvit/web/shared'
 import {
+  type CommunityJoinStatus,
   Endpoint,
   type Mode,
   type NextPost,
@@ -114,6 +115,10 @@ async function route(req: IncomingMessage, rsp: ServerResponse): Promise<void> {
       const input = readRunRef(await readInput(req))
       return writeJson(rsp, await shareResult(postId, player, input))
     }
+    case `GET ${Endpoint.CommunityJoin}`:
+    case `POST ${Endpoint.CommunityJoin}`:
+      requirePost()
+      return writeJson(rsp, await communityJoin(req.method === 'POST'))
     case `GET ${Endpoint.Next}`: {
       const post = await getDailyPost(utcDate())
       return writeJson<NextPost>(rsp, {
@@ -166,6 +171,33 @@ async function requirePlayer() {
   const player = await currentPlayer()
   if (!player) throw new RunError(401, 'Log in to save a run.')
   return player
+}
+
+async function communityJoin(subscribe: boolean): Promise<CommunityJoinStatus> {
+  const {subredditName, subredditId, userId} = context
+  if (!userId) {
+    if (subscribe) throw new RunError(401, 'Log in to join the community.')
+    return {subreddit: null, joined: false}
+  }
+  if (!subredditId || !subredditName)
+    throw new RunError(404, 'Community not found.')
+
+  // Devvit keeps membership private. Remember joins confirmed through the game.
+  const key = `joined:${subredditId}:${userId}`
+  if ((await redis.get(key)) === '1')
+    return {subreddit: subredditName, joined: true}
+  if (!subscribe) return {subreddit: subredditName, joined: false}
+
+  try {
+    await reddit.subscribeToCurrentSubreddit()
+  } catch (error) {
+    console.error('Could not join Ghost Run community', {subredditId, error})
+    throw new RunError(502, 'Couldn’t join the community. Try again.')
+  }
+  await redis.set(key, '1').catch(error => {
+    console.error('Could not save Ghost Run join confirmation', {error})
+  })
+  return {subreddit: subredditName, joined: true}
 }
 
 async function shareResult(
