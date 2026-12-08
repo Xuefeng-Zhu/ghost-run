@@ -272,7 +272,11 @@ function showHint(maze: Maze, inRace: boolean, quirk?: DailyQuirk) {
     direction === undefined
       ? ''
       : (arrows[quirkDirection(direction, quirk)] ?? '')
-  hint.textContent = inRace ? (touch.matches ? 'Swipe' : 'Press') : 'Start here'
+  hint.textContent = inRace
+    ? touch.matches
+      ? 'Swipe'
+      : 'Arrow keys'
+    : 'Start here'
 }
 
 function showElementLegend(kinds: Today['elementKinds'], training = false) {
