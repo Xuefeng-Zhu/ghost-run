@@ -4,6 +4,7 @@ import {redis} from '@devvit/web/server'
 import type {T3} from '@devvit/web/shared'
 import {
   type Community,
+  type CrownResult,
   DAY_MS,
   type FinishInput,
   type Ghost,
@@ -68,6 +69,15 @@ async function getRankedRun(postId: T3, userId: string) {
   return parse<Session>(await redis.get(playedKey(postId, userId)))
 }
 
+async function getReplay(postId: T3, userId: string) {
+  return parse<Ghost>(await redis.get(replayKey(postId, userId)))
+}
+
+async function getLeader(postId: T3) {
+  const [leader] = await redis.zRange(leaderboardKey(postId), 0, 0)
+  return leader
+}
+
 function canShowDailyMaze(date: string, run: Session | null) {
   return date < utcDate() || Boolean(run?.result)
 }
@@ -80,9 +90,10 @@ export async function getPreview(
   const key = leaderboardKey(postId)
   const [total, best, run] = await Promise.all([
     redis.zCard(key),
-    redis.zRange(key, 0, 0),
+    getLeader(postId),
     userId ? getRankedRun(postId, userId) : null,
   ])
+  const holder = best ? await getReplay(postId, best.member) : null
   const maze = generateMaze(
     date,
     version,
@@ -95,11 +106,16 @@ export async function getPreview(
     version,
     maze,
     total,
-    bestTimeMs: best[0]?.score ?? null,
+    bestTimeMs: best?.score ?? null,
+    ...(best && holder && {crown: {name: holder.name, timeMs: best.score}}),
   }
 }
 
-async function getCommunity(postId: T3, userId?: string): Promise<Community> {
+async function getCommunity(
+  postId: T3,
+  userId?: string,
+  includeCrown = true,
+): Promise<Community> {
   const key = leaderboardKey(postId)
   const [total, leaders] = await Promise.all([
     redis.zCard(key),
@@ -108,13 +124,26 @@ async function getCommunity(postId: T3, userId?: string): Promise<Community> {
   const rows = leaders.length
     ? await redis.mGet(leaders.map(({member}) => replayKey(postId, member)))
     : []
-  const ghosts = rows.flatMap((row, fieldIndex) => {
+  const ghosts = rows.flatMap((row, fieldIndex): Ghost[] => {
     const ghost = parse<Ghost>(row)
     return ghost
-      ? [{...ghost, fieldIndex, self: leaders[fieldIndex]?.member === userId}]
+      ? [
+          {
+            ...ghost,
+            fieldIndex,
+            self: leaders[fieldIndex]?.member === userId,
+            ...(includeCrown && fieldIndex === 0 && {crown: true}),
+          },
+        ]
       : []
   })
   return {total, ghosts}
+}
+
+function withCurrentCrown(result: RunResult, holding: boolean): RunResult {
+  const {crown, ...run} = result
+  if (crown?.kind === 'taken') return result
+  return holding ? {...run, crown: {kind: 'holding'}} : run
 }
 
 function dayNumber(date: string) {
@@ -157,7 +186,12 @@ export async function getToday(
     user ? countStreak(streakKey(user.id), dayNumber(date), true) : 0,
   ])
   const run = parse<Session>(data[0])
-  const rankedResult = run?.result ?? null
+  const rankedResult = run?.result
+    ? withCurrentCrown(
+        run.result,
+        community.ghosts.some(ghost => ghost.self && ghost.crown),
+      )
+    : null
   const rankedStatus: RankedStatus = rankedResult
     ? 'finished'
     : !user
@@ -204,7 +238,7 @@ export async function beginRun(
   const training = mode === 'practice' && date >= utcDate()
   const opponents = training
     ? []
-    : (await getCommunity(postId, player.id)).ghosts
+    : (await getCommunity(postId, player.id, mode === 'ranked')).ghosts
   const attemptId = randomUUID()
   const maze = training
     ? generateMaze(date, ELEMENTS_MAZE_VERSION, attemptId)
@@ -253,6 +287,23 @@ async function pace(key: string, player: Player, mode: Mode, timeMs: number) {
     rank: 1 + faster - Number(hasRankedScore && own < timeMs),
     total: total + Number(!hasRankedScore),
   }
+}
+
+async function finishCrown(
+  postId: T3,
+  player: Player,
+  timeMs: number,
+): Promise<CrownResult | undefined> {
+  const leader = await getLeader(postId)
+  if (!leader) return {kind: 'holding'}
+  if (timeMs > leader.score) return
+  // Redis orders tied members lexicographically. Only a faster time takes a crown.
+  if (timeMs === leader.score)
+    return player.id <= leader.member ? {kind: 'holding'} : undefined
+  const holder = await getReplay(postId, leader.member)
+  return holder && leader.member !== player.id
+    ? {kind: 'taken', from: holder.name}
+    : {kind: 'holding'}
 }
 
 export async function finishRun(
@@ -314,9 +365,11 @@ export async function finishRun(
       if (run.result) return run.result
 
       const rankedTime = parse<Ghost>(rawRanked)?.timeMs
-      const [placement, previousStreak] = await Promise.all([
+      // The watched leaderboard binds the crown and placement to this finish.
+      const [placement, previousStreak, crown] = await Promise.all([
         training ? {rank: 0, total: 0} : pace(runs, player, input.mode, timeMs),
         ranked ? countStreak(streak, day - 1) : countStreak(streak, day, true),
+        ranked ? finishCrown(postId, player, timeMs) : undefined,
       ])
       const result: RunResult = {
         attemptId: run.id,
@@ -331,6 +384,7 @@ export async function finishRun(
           opponentTime > timeMs ? [label] : [],
         ),
         raced: run.opponents.length,
+        ...(crown && {crown}),
       }
 
       await txn.multi()
@@ -388,5 +442,11 @@ export async function abandonRun(postId: T3, userId: string, input: RunRef) {
 
 export async function getRunResult(postId: T3, userId: string, input: RunRef) {
   const run = parse<Session>(await redis.get(sessionKey(postId, userId, input)))
-  return run?.id === input.attemptId ? run.result : undefined
+  if (run?.id !== input.attemptId || !run.result) return
+  if (input.mode !== 'ranked' || run.result.crown?.kind === 'taken')
+    return run.result
+  return withCurrentCrown(
+    run.result,
+    (await getLeader(postId))?.member === userId,
+  )
 }

@@ -1,5 +1,10 @@
 import {requestExpandedMode} from '@devvit/web/client'
-import {FIRST_RUN_MESSAGE, timeText, utcDate} from '../shared/api.ts'
+import {
+  crownHolderLine,
+  FIRST_RUN_MESSAGE,
+  timeText,
+  utcDate,
+} from '../shared/api.ts'
 import {ELEMENT_INFO, elementKinds} from '../shared/elements.ts'
 import {createBoard} from './board.ts'
 import {element} from './dom.ts'
@@ -45,6 +50,9 @@ async function refresh() {
     runners.textContent = String(preview.total)
     best.textContent =
       preview.bestTimeMs === null ? '—' : `${timeText(preview.bestTimeMs)}s`
+    const crown = element('splash-crown')
+    crown.hidden = !preview.crown
+    crown.textContent = preview.crown ? crownHolderLine(preview.crown) : ''
     note.textContent = preview.total
       ? ''
       : preview.date === utcDate()

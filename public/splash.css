@@ -99,3 +99,7 @@
   color: var(--violet);
   font: 600 11px / 1.3 var(--mono);
 }
+
+.splash-crown {
+  margin: 0 0 10px;
+}

@@ -34,9 +34,12 @@ export type GhostLabel = {
   personal?: boolean
   self?: boolean
   fieldIndex?: number
+  crown?: true
 }
 export type Standing = GhostLabel & {timeMs: number}
 export type Ghost = Standing & {log: string}
+export type CrownHolder = Pick<Standing, 'name' | 'timeMs'>
+export type CrownResult = {kind: 'holding'} | {kind: 'taken'; from: string}
 export type Community<T = Ghost> = {total: number; ghosts: T[]}
 export type RunResult = {
   attemptId: string
@@ -50,6 +53,7 @@ export type RunResult = {
   streak: number
   beaten: GhostLabel[]
   raced: number
+  crown?: CrownResult
 }
 export type Today = Pick<Maze, 'name' | 'size'> & {
   date: string
@@ -70,6 +74,7 @@ export type Preview = {
   maze: Maze
   total: number
   bestTimeMs: number | null
+  crown?: CrownHolder
 }
 export type StartedRun = {
   attemptId: string
@@ -92,6 +97,17 @@ export function ghostResultLine(result: RunResult) {
     : 'Solo run'
 }
 
+export function crownHolderLine({name, timeMs}: CrownHolder) {
+  return `u/${name} holds the crown · ${timeText(timeMs)}s`
+}
+
+export function crownResultLine(result: RunResult) {
+  if (result.mode !== 'ranked' || !result.crown) return ''
+  return result.crown.kind === 'taken'
+    ? `Took the crown from u/${result.crown.from}`
+    : 'Holding the crown'
+}
+
 export function resultShareText(result: RunResult) {
   const title = `Ghost Run · ${result.date}`
   const pace = result.mode === 'ranked' ? 'Rank' : 'Practice pace'
@@ -105,14 +121,20 @@ export function resultShareText(result: RunResult) {
     '▫️'.repeat(result.raced - result.beaten.length)
   const field = ghostResultLine(result)
   const richField = `${ghosts ? `${ghosts} ` : ''}${field}`
+  const crown = crownResultLine(result)
+  const crownLines = crown ? [`👑 ${crown}`] : []
   return {
     rich: [
       `◆ ${title}`,
       `⏱️ ${score}`,
       result.rank ? `${richField} · ✦ ${streak}` : richField,
+      ...crownLines,
     ].join('\n'),
-    plain: [title, score, result.rank ? `${field} · ${streak}` : field].join(
-      '\n',
-    ),
+    plain: [
+      title,
+      score,
+      result.rank ? `${field} · ${streak}` : field,
+      ...crownLines,
+    ].join('\n'),
   }
 }

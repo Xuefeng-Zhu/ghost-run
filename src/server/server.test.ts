@@ -10,6 +10,7 @@ import {
   type Mode,
   type Preview,
   type RunResult,
+  resultShareText,
   type StartedRun,
   type Today,
 } from '../shared/api.ts'
@@ -497,12 +498,104 @@ test('concurrent ranked finishes keep stable ranks, with tied times sharing a pl
     [1, 1],
   )
   assert.deepEqual(fastResults.map(result => result.total).sort(), [1, 2])
+  assert.ok(fastResults.every(result => result.crown?.kind !== 'taken'))
   assert.ok(conflicts > 0)
   const result = await finish(carol.attemptId, 'ranked', slower.log, {
     user: 'carol',
   })
   assert.equal(result.rank, 3)
   assert.equal(result.total, 3)
+  const lobby = await json<Today>(request(Endpoint.Today, {user: 'guest'}))
+  assert.deepEqual(
+    lobby.community.ghosts
+      .filter(ghost => ghost.crown)
+      .map(ghost => ghost.name),
+    ['Alice'],
+  )
+  assert.equal(
+    (await json<Today>(request(Endpoint.Today, {user: 'bob'}))).rankedResult
+      ?.crown,
+    undefined,
+  )
+})
+
+test('the crown follows accepted ranked finishes and appears in server and copy shares', async () => {
+  const bob = await start('ranked', {user: 'bob'})
+  assert.deepEqual(bob.opponents, [])
+  assert.equal(
+    (await json<Preview>(request(Endpoint.Preview))).crown,
+    undefined,
+  )
+
+  const slow = routeLog(bob.maze, 125)
+  mock.timers.tick(COUNTDOWN_MS + slow.elapsedMs)
+  const first = await finish(bob.attemptId, 'ranked', slow.log, {user: 'bob'})
+  assert.deepEqual(first.crown, {kind: 'holding'})
+  assert.match(resultShareText(first).plain, /👑 Holding the crown$/)
+  assert.deepEqual((await json<Preview>(request(Endpoint.Preview))).crown, {
+    name: 'Bob',
+    timeMs: slow.timeMs,
+  })
+
+  // Results saved before crowns still show the current holder on reload.
+  const bobKey = `played:${postId}:${ids.bob}`
+  const stored = JSON.parse(read(bobKey) ?? '{}')
+  delete stored.result.crown
+  write(bobKey, JSON.stringify(stored))
+  const bobReceipt = async () =>
+    (await json<Today>(request(Endpoint.Today, {user: 'bob'}))).rankedResult
+  assert.deepEqual((await bobReceipt())?.crown, {kind: 'holding'})
+
+  const alice = await start('ranked')
+  assert.deepEqual(
+    alice.opponents.filter(ghost => ghost.crown),
+    [
+      {
+        name: 'Bob',
+        timeMs: slow.timeMs,
+        log: slow.log,
+        fieldIndex: 0,
+        self: false,
+        crown: true,
+      },
+    ],
+  )
+  const carol = await start('ranked', {user: 'carol'})
+  const quicker = routeLog(carol.maze, 30)
+  mock.timers.tick(COUNTDOWN_MS + quicker.elapsedMs)
+  const second = await finish(carol.attemptId, 'ranked', quicker.log, {
+    user: 'carol',
+  })
+  assert.deepEqual(second.crown, {kind: 'taken', from: 'Bob'})
+  assert.equal((await bobReceipt())?.crown, undefined)
+
+  const fastest = routeLog(alice.maze)
+  const result = await finish(alice.attemptId, 'ranked', fastest.log)
+  assert.deepEqual(result.crown, {kind: 'taken', from: 'Carol'})
+  assert.deepEqual(await finish(alice.attemptId, 'ranked', '0'), result)
+  assert.deepEqual((await json<Preview>(request(Endpoint.Preview))).crown, {
+    name: 'Alice',
+    timeMs: fastest.timeMs,
+  })
+  const crownLine = '👑 Took the crown from u/Carol'
+  const {rich, plain} = resultShareText(result)
+  assert.equal(rich.split('\n').at(-1), crownLine)
+  assert.equal(plain.split('\n').at(-1), crownLine)
+  assert.deepEqual(
+    await json(
+      request(Endpoint.Share, {
+        payload: {
+          mode: 'ranked',
+          attemptId: alice.attemptId,
+          crown: {kind: 'taken', from: 'Spoof'},
+        },
+      }),
+    ),
+    {status: 'posted'},
+  )
+  const comment = comments[0]
+  assert.ok(comment && 'text' in comment)
+  assert.equal(comment.text.split('\n\n').at(-1), crownLine)
 })
 
 test('signed-in practice uses a fresh solo training maze before ranked', async () => {
@@ -844,5 +937,6 @@ test('share posts the verified spoiler-free result once and supports copy fallba
   assert.equal(comment.id, postId)
   assert.match(comment.text, /Ghost Run · 2026-12-07/)
   assert.match(comment.text, /Training maze/)
+  assert.ok(!comment.text.includes('crown'))
   assert.ok(!comment.text.includes(log) && !comment.text.includes('spoiler'))
 })

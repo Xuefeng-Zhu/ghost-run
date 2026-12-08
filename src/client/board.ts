@@ -36,12 +36,14 @@ const GHOST_COLORS = [
   '#ffabe1',
 ] as const
 const PLAYER_COLOR = '#deff83'
+const CROWN_COLOR = '#ffc852'
 const TRAIL_MS = 1050
 const FOG_RADIUS = 3.25
 const LIGHT_RADIUS = 2
 const DARK = '#0d0b16'
 
 export function ghostColor(ghost: GhostLabel, index: number) {
+  if (ghost.crown) return CROWN_COLOR
   return ghost.personal
     ? '#ffd483'
     : (GHOST_COLORS[(ghost.fieldIndex ?? index) % GHOST_COLORS.length] ??
@@ -518,6 +520,25 @@ export function createBoard(
     ctx.fillRect(x - r, y - r, r * 2, r * 2)
   }
 
+  function paintCrown({x, y}: Point, faint = false) {
+    const r = Math.min(5, cell * 0.32)
+    ctx.save()
+    ctx.translate(x, y - r * 1.22)
+    ctx.fillStyle = CROWN_COLOR
+    ctx.globalAlpha = faint ? 0.55 : 1
+    ctx.beginPath()
+    ctx.moveTo(-r * 0.65, 0)
+    ctx.lineTo(-r * 0.88, -r * 0.8)
+    ctx.lineTo(-r * 0.37, -r * 0.48)
+    ctx.lineTo(0, -r)
+    ctx.lineTo(r * 0.37, -r * 0.48)
+    ctx.lineTo(r * 0.88, -r * 0.8)
+    ctx.lineTo(r * 0.65, 0)
+    ctx.closePath()
+    ctx.fill()
+    ctx.restore()
+  }
+
   function drawLabels(
     ghosts: VisibleGhost[],
     player: Point,
@@ -655,7 +676,7 @@ export function createBoard(
     const distantGhosts: VisibleGhost[] = []
     for (const [index, ghost] of ghosts.entries()) {
       if (
-        time < (ghost.segments[0]?.at ?? 0) ||
+        (!ghost.crown && time < (ghost.segments[0]?.at ?? 0)) ||
         time > ghost.elapsedMs + TRAIL_MS
       )
         continue
@@ -681,8 +702,14 @@ export function createBoard(
     if (!reduced && !lightsOut) drawTrail(points, time, PLAYER_COLOR, true)
     if (!reduced && !lightsOut)
       paintWarps(warps, time + Math.max(0, finishAge ?? 0), '#e4c8ff')
-    for (const {point, color} of distantGhosts) paintGhostGlow(point, color)
+    for (const {ghost, point, color} of distantGhosts) {
+      paintGhostGlow(point, color)
+      if (ghost.crown) paintCrown(point, true)
+    }
     for (const {point, color} of visibleGhosts) paintGhost(point, color)
+    for (const {ghost, point} of visibleGhosts) {
+      if (ghost.crown) paintCrown(point)
+    }
     const player = coordinates(position)
     if (!reduced && bump && time - bump.at < 145) {
       const strength = Math.sin((Math.PI * Math.max(0, time - bump.at)) / 145)

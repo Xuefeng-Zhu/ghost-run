@@ -1,5 +1,7 @@
 import {canRunAsUser, navigateTo, showLoginPrompt} from '@devvit/web/client'
 import {
+  crownHolderLine,
+  crownResultLine,
   FIRST_RUN_MESSAGE,
   type Ghost,
   type GhostLabel,
@@ -302,9 +304,12 @@ function present(
   element('lobby-total').textContent =
     `${total} ${total === 1 ? 'runner' : 'runners'}`
   const [leader] = ghosts
-  element('lobby-best').textContent = leader
-    ? `Best ${timeText(leader.timeMs)}s`
-    : ''
+  const crown = ghosts.find(ghost => ghost.crown)
+  const crownLine = element('lobby-crown')
+  crownLine.hidden = !crown
+  crownLine.textContent = crown ? crownHolderLine(crown) : ''
+  element('lobby-best').textContent =
+    leader && !crown ? `Best ${timeText(leader.timeMs)}s` : ''
   ghostList(element('lobby-ghosts'), ghosts.slice(0, 3))
   const empty = element('empty-field')
   empty.textContent =
@@ -539,6 +544,7 @@ async function startRace(mode: Mode) {
     )
     setCue(countdown[0])
     showBoard(maze, quirk)
+    raceFrame(race, 0)
     canvas.focus({preventScroll: true})
     race.animation = requestAnimationFrame(tick)
   } catch (error) {
@@ -880,6 +886,11 @@ function showResult(
     String(result.streak),
     result.streak === 1 ? 'day' : 'days',
   )
+  const crown = element('result-crown')
+  const crownLine = crownResultLine(result)
+  crown.textContent = crownLine
+  crown.hidden = !crownLine
+  crown.classList.toggle('crown-taken', fresh && result.crown?.kind === 'taken')
   element('ghost-count').textContent = ghostLine
   const beaten = result.beaten.map(ghost => ({
     ...ghost,
