@@ -17,7 +17,7 @@
   </head>
   <body>
     <main class="game" id="game" data-screen="loading" aria-label="Ghost Run">
-      <header class="masthead">
+      <header class="masthead" id="masthead">
         <div class="brand">
           <i class="ghost-icon" aria-hidden="true"></i
           ><span id="masthead-name">Daily maze</span>
@@ -54,17 +54,9 @@
       </div>
 
       <div class="race-hud" id="race-hud" hidden>
-        <div>
-          <span class="overline" id="run-mode">Ranked run</span>
-          <div class="race-clock">
-            <span class="timer" id="timer">0.00<span>s</span></span>
-            <small class="race-bonus" id="race-bonus" hidden></small>
-          </div>
-        </div>
-        <div class="race-field">
-          <span class="overline" id="race-field-label">Ghost field</span>
-          <strong id="race-field"></strong>
-        </div>
+        <span class="timer" id="timer" role="timer" aria-label="Time"
+          >0.00<span>s</span></span
+        >
         <button
           class="icon-button leave"
           id="leave"
@@ -74,6 +66,7 @@
           ×
         </button>
         <span class="sr-only" id="race-status" role="status"></span>
+        <span class="sr-only" id="pass" role="status"></span>
       </div>
 
       <div class="board-slot" id="board-slot" hidden>
@@ -120,67 +113,13 @@
             Practice
           </button>
         </div>
-        <button
-          class="button secondary trap-cta"
-          id="lobby-place-trap"
-          type="button"
-          hidden
-        >
-          Place your trap for tomorrow
-        </button>
         <p class="ranked-note" id="ranked-note"></p>
         <a class="next-maze-link" id="lobby-next" href="/" hidden
           >Open today’s maze</a
         >
       </div>
 
-      <div class="race-controls" id="race-controls" hidden>
-        <fieldset class="dpad">
-          <legend class="sr-only">Directional pad</legend>
-          <button
-            class="direction north"
-            data-direction="0"
-            type="button"
-            aria-label="Move up"
-          >
-            <span></span>
-          </button>
-          <button
-            class="direction west"
-            data-direction="3"
-            type="button"
-            aria-label="Move left"
-          >
-            <span></span>
-          </button>
-          <button
-            class="direction south"
-            data-direction="2"
-            type="button"
-            aria-label="Move down"
-          >
-            <span></span>
-          </button>
-          <button
-            class="direction east"
-            data-direction="1"
-            type="button"
-            aria-label="Move right"
-          >
-            <span></span>
-          </button>
-        </fieldset>
-        <div class="control-hint">
-          <div class="pass-slot">
-            <span class="pass" id="pass" role="status" hidden></span>
-          </div>
-          <span class="steer-hint"
-            ><i class="lime-dot" aria-hidden="true"></i
-            ><span id="steer-hint">Swipe to move</span></span
-          >
-          <p id="race-legend">Glide to the next junction.</p>
-        </div>
-      </div>
+      <p class="steer-hint" id="steer-hint" hidden>Swipe to move</p>
 
       <details class="element-legend" id="element-legend" hidden>
         <summary id="element-summary">Path elements</summary>
@@ -199,54 +138,29 @@
               <h2 id="result-title" tabindex="-1">Maze cleared</h2>
               <span class="result-mode" id="result-mode"></span>
             </div>
-            <div class="finish-time" id="finish-time"></div>
             <p class="best-note" id="best-note"></p>
-            <button
-              class="replay"
-              id="replay"
-              type="button"
-              aria-label="Play finish replay"
-              hidden
-            >
-              <canvas id="finish-replay" aria-hidden="true"></canvas>
-              <span><i aria-hidden="true"></i> Replay</span>
-            </button>
           </div>
           <dl class="result-stats">
             <div>
-              <dt id="rank-label">Community rank</dt>
+              <dt>Time</dt>
+              <dd class="finish-time" id="finish-time"></dd>
+            </div>
+            <div>
+              <dt id="rank-label">Rank</dt>
               <dd id="result-rank"></dd>
             </div>
             <div>
-              <dt>Daily streak</dt>
+              <dt>Streak</dt>
               <dd id="result-streak"></dd>
             </div>
+            <div>
+              <dt>Ghosts beaten</dt>
+              <dd id="ghost-count"></dd>
+            </div>
           </dl>
-          <div class="result-ghosts">
+          <div class="result-notes">
             <p class="crown-line" id="result-crown" role="status" hidden></p>
             <p class="trap-line" id="result-trap" hidden></p>
-            <div>
-              <strong id="ghost-count"></strong
-              ><span
-                class="ghost-meter"
-                id="ghost-meter"
-                aria-hidden="true"
-              ></span>
-            </div>
-            <ul
-              class="ghost-list"
-              id="beaten-names"
-              aria-label="Ghosts beaten"
-            ></ul>
-          </div>
-          <div class="next-day">
-            <span
-              ><a id="next-maze" href="/" hidden>Today’s maze</a
-              ><span id="next-maze-label"
-                >Next maze <small>Midnight UTC</small></span
-              ></span
-            >
-            <time id="countdown" title="Time until next maze"></time>
           </div>
           <div class="result-actions">
             <button class="button primary" id="share" type="button">
@@ -263,23 +177,46 @@
               hidden
             ></textarea>
             <p class="share-status" id="share-status" role="status"></p>
+            <button
+              class="trap-cta"
+              id="result-place-trap"
+              type="button"
+              hidden
+            >
+              <span id="result-trap-label"></span>
+              <span aria-hidden="true">›</span>
+            </button>
+            <div class="result-links">
+              <button
+                class="text-button"
+                id="replay"
+                type="button"
+                aria-expanded="false"
+                aria-controls="replay-panel"
+                hidden
+              >
+                Replay
+              </button>
+              <button class="text-button" id="again" type="button">
+                Practice again
+              </button>
+              <button class="text-button" id="home" type="button">
+                Daily maze
+              </button>
+            </div>
+            <div class="replay-panel" id="replay-panel" hidden>
+              <canvas
+                id="finish-replay"
+                role="img"
+                aria-label="Replay of the final moves"
+              ></canvas>
+            </div>
           </div>
-        </div>
-        <button
-          class="button secondary trap-cta"
-          id="result-place-trap"
-          type="button"
-          hidden
-        >
-          Place your trap for tomorrow
-        </button>
-        <div class="result-bottom">
-          <button class="button secondary" id="again" type="button">
-            Practice again
-          </button>
-          <button class="button secondary" id="home" type="button">
-            Daily maze
-          </button>
+          <div class="next-day">
+            <a id="next-maze" href="/" hidden>Open today’s maze</a>
+            <span id="next-maze-label">Next maze in</span>
+            <time id="countdown" title="Time until next maze"></time>
+          </div>
         </div>
       </section>
 

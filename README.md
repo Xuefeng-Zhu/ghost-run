@@ -4,17 +4,17 @@ Race a new maze each UTC day against the ghosts of previous runners. The five fa
 
 ## How to play
 
-The inline Reddit post shows a maze preview, the runner count, and the fastest time. **Race the ghosts** opens the game. The weekday progression starts at 9×9 on Monday and reaches 21×21 on Sunday.
+The inline Reddit post shows a maze preview, the runner count, the fastest time, and the crown holder. **Race the ghosts** opens the game. The weekday progression starts at 9×9 on Monday and reaches 21×21 on Sunday.
 
-- Swipe, use the arrow keys, or tap the directional pad. Each move glides through bends until the next junction, dead end, or exit. You can queue one turn during a glide.
-- From December 9, 2026 UTC, Monday's Mirror swaps left and right, Friday's Fog remembers explored cells, and Sunday's Lights out gives your runner a small light. The splash explains the day's quirk. Finish replays show the full maze.
-- The splash lists the day’s path elements. Open **Path elements** in the game to see what each tile does.
-- Starting a ranked run reveals today’s maze at the countdown and uses that day’s attempt, even if you leave. On today’s post, every practice attempt starts on a fresh random solo training maze, even after a ranked finish. On archived posts, Practice uses the original generated layout. Logged-out players can tour the daily maze and view the run log. **Log in to build** opens Reddit’s sign-in prompt.
+- Swipe on the maze or use the arrow keys. Each move glides through bends until the next junction, dead end, or exit. You can queue one turn during a glide.
+- From December 9, 2026 UTC, Monday's Mirror swaps left and right, Friday's Fog remembers explored cells, and Sunday's Lights out gives your runner a small light. The game lobby explains the day's quirk. Finish replays show the full maze.
+- Open **Path elements** in the game lobby to see what each tile does.
+- Starting a ranked run reveals today’s maze at the countdown and uses that day’s attempt, even if you leave. On today’s post, every practice attempt starts on a fresh random solo training maze, even after a ranked finish. On archived posts, Practice uses the original generated layout. Logged-out players can tour the daily maze and view the run log. **Log in to race** opens Reddit’s sign-in prompt.
 - The top ranked runner holds the crown. Their gold ghost always joins ranked races, and setting a strictly faster leading time earns a crown line on your finish card and shared score.
-- Starting December 9, 2026 UTC, the first three runners on the accepted ranked leaderboard get **Place your trap for tomorrow** on their receipt and the splash. Choose an element from tomorrow’s set and place it on the preview. Each runner gets one placement. If a faster finish pushes you out of the top three, your trap is withdrawn and the runner who takes your spot can place one. Ties follow leaderboard order.
+- Starting December 9, 2026 UTC, the first three runners on the accepted ranked leaderboard can select **Set a trap for tomorrow** on the finish card. Choose an element from tomorrow’s set and place it on the preview. Each runner gets one placement. If a faster finish pushes you out of the top three, your trap is withdrawn and the runner who takes your spot can place one. Ties follow leaderboard order.
 - The December 10, 2026 maze is the first that can carry signed traps. Look for the authors on the splash and the `u/name` tags on the tiles. The finish card shows the largest measured or estimated trap delay when you encounter one. Practice and training use unsigned mazes. Archived practice is solo when the ranked ghosts ran a signed layout.
-- The finish card shows your time, placement, streak, ghosts beaten, and a replay of the finish. **Post to comments** shares a spoiler-free score from your Reddit account. If Reddit declines the action, the game offers clipboard or selectable text.
-- The sound toggle and first-turn hint remember their state on the device. Reduced motion disables decorative motion, haptics, and automatic finish replay.
+- The finish card shows your time, placement, streak, ghosts beaten, and a link to replay the finish. **Post to comments** shares a spoiler-free score from your Reddit account. If Reddit declines the action, the game offers clipboard or selectable text.
+- The sound toggle and first-turn hint remember their state on the device. Reduced motion disables decorative motion and haptics.
 
 ## Architecture
 

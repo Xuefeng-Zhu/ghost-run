@@ -27,19 +27,8 @@ export function nextTrapOptionIndex(key: string, index: number, count: number) {
     return (index + count - 1) % count
 }
 
-export function updateTrapButton(
-  button: HTMLButtonElement,
-  access?: TrapAccess,
-) {
-  button.hidden = !access
-  button.textContent =
-    access === 'placed'
-      ? 'View your trap for tomorrow'
-      : 'Place your trap for tomorrow'
-}
-
 export function installTrapDialog(
-  buttons: HTMLButtonElement[],
+  button: HTMLButtonElement,
   onAccess: (access: TrapAccess) => void,
 ) {
   document.body.insertAdjacentHTML(
@@ -287,8 +276,7 @@ export function installTrapDialog(
     }
   }
 
-  for (const button of buttons)
-    button.addEventListener('click', () => void open())
+  button.addEventListener('click', () => void open())
   close.addEventListener('click', () => dialog.close())
   dialog.addEventListener('cancel', event => {
     if (saving) event.preventDefault()

@@ -61,15 +61,22 @@
 .splash h1 span {
   color: var(--lime);
 }
+.splash-description {
+  margin: 8px 0 0;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.3;
+}
 .splash-maze-label {
-  margin: 8px 0 14px;
+  margin: 10px 0 13px;
   color: var(--muted);
   font: 600 12px / 1.2 var(--mono);
 }
 .splash-stats {
-  display: flex;
-  gap: clamp(20px, 7vw, 42px);
-  margin: 0 0 16px;
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr);
+  gap: clamp(12px, 4vw, 25px);
+  margin: 0 0 14px;
 }
 .splash-stats dt {
   margin-bottom: 5px;
@@ -81,30 +88,22 @@
   margin: 0;
   font: 700 19px / 1 var(--mono);
 }
+.splash-stats .splash-crown {
+  color: var(--gold);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.2;
+}
 .splash .button {
   min-height: 48px;
   width: min(100%, 246px);
 }
 .splash-note {
-  min-height: 2.5em;
   max-width: 245px;
   margin: 8px 0 0;
   color: var(--muted);
   font: 600 11px / 1.3 var(--mono);
 }
-
-.splash-elements {
-  max-width: 285px;
-  margin: -7px 0 12px;
-  color: var(--violet);
-  font: 600 11px / 1.3 var(--mono);
-}
-
-.splash-crown {
-  margin: 0 0 10px;
-}
-
-.splash .trap-cta {
-  display: block;
-  padding-inline: 10px;
+.splash-note:empty {
+  display: none;
 }

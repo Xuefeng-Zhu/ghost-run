@@ -20,9 +20,8 @@
           ><time id="splash-date"></time>
         </div>
         <h1 id="splash-title">Ghost<span> Run</span></h1>
+        <p class="splash-description">Race past runners’ ghosts to the exit.</p>
         <p id="splash-maze-label" class="splash-maze-label">Daily maze</p>
-        <p class="splash-elements" id="splash-elements" hidden></p>
-        <p class="splash-elements" id="splash-quirk" hidden></p>
         <dl class="splash-stats" aria-live="polite">
           <div>
             <dt>Runners</dt>
@@ -32,20 +31,15 @@
             <dt>Best time</dt>
             <dd id="splash-best">—</dd>
           </div>
+          <div>
+            <dt>Crown holder</dt>
+            <dd class="splash-crown" id="splash-crown">—</dd>
+          </div>
         </dl>
-        <p class="crown-line splash-crown" id="splash-crown" hidden></p>
         <p class="trap-line" id="splash-traps" hidden></p>
         <button class="button primary" id="start-btn" type="button">
           <span>Race the ghosts</span
           ><span class="button-icon" aria-hidden="true">↗</span>
-        </button>
-        <button
-          class="button secondary trap-cta"
-          id="splash-place-trap"
-          type="button"
-          hidden
-        >
-          Place your trap for tomorrow
         </button>
         <p class="splash-note" id="splash-note" role="status"></p>
       </div>

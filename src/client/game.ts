@@ -5,7 +5,6 @@ import {
   FIRST_RUN_MESSAGE,
   type Ghost,
   type GhostLabel,
-  ghostResultLine,
   type Mode,
   type RunResult,
   resultShareText,
@@ -46,7 +45,7 @@ import {
 } from './fetch.ts'
 import {type DailyQuirk, dailyQuirk, quirkDirection} from './quirks.ts'
 import {createSound} from './sound.ts'
-import {installTrapDialog, updateTrapButton} from './trap-dialog.ts'
+import {installTrapDialog} from './trap-dialog.ts'
 
 type Race = {
   attemptId: string
@@ -65,7 +64,6 @@ type Race = {
   bonusMs: number
   effectAt: number
   queued: number | null
-  passAt: number
   bump: BoardFrame['bump']
   burst?: BoardFrame['burst']
   finishedAt?: number
@@ -91,24 +89,20 @@ const rankedLabel = element('ranked-label')
 const manualShare = element('manual-share', HTMLTextAreaElement)
 const pass = element('pass')
 const hint = element('start-hint')
+const steerHint = element('steer-hint')
 const leave = element('leave', HTMLButtonElement)
 const replayButton = element('replay', HTMLButtonElement)
+const replayPanel = element('replay-panel')
 const sound = createSound(element('sound', HTMLButtonElement))
-const controls = Array.from(
-  document.querySelectorAll<HTMLButtonElement>('[data-direction]'),
-).sort((a, b) => Number(a.dataset.direction) - Number(b.dataset.direction))
 const retry = element('retry', HTMLButtonElement)
 const lobbyNext = element('lobby-next', HTMLAnchorElement)
 const resultNext = element('next-maze', HTMLAnchorElement)
-const trapButtons = [
-  element('lobby-place-trap', HTMLButtonElement),
-  element('result-place-trap', HTMLButtonElement),
-]
+const placeTrap = element('result-place-trap', HTMLButtonElement)
 const screenParts: Record<'loading' | 'home' | 'race' | 'result', string[]> = {
-  loading: [],
-  home: ['intro', 'map-meta', 'board-slot', 'home-controls'],
-  race: ['race-hud', 'board-slot', 'race-controls'],
-  result: ['result-area'],
+  loading: ['masthead'],
+  home: ['masthead', 'intro', 'map-meta', 'board-slot', 'home-controls'],
+  race: ['race-hud', 'board-slot', 'steer-hint'],
+  result: ['masthead', 'result-area'],
 }
 const allParts = new Set(Object.values(screenParts).flat())
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -131,7 +125,6 @@ let race: Race | undefined
 let changing = false
 let gesture: Gesture | undefined
 let shareFallback = false
-let pressedTimer: ReturnType<typeof setTimeout>
 let replayFrame: number
 let replayBoard: ReturnType<typeof createBoard> | undefined
 let finishReplay: ReturnType<typeof replayRun> | undefined
@@ -145,10 +138,17 @@ try {
 
 function setTrapAccess(access?: TrapAccess) {
   today.trapAccess = access
-  for (const button of trapButtons) updateTrapButton(button, access)
+  placeTrap.hidden = !access
+  const rank = today.rankedResult?.rank
+  element('result-trap-label').textContent =
+    access === 'placed'
+      ? 'Trap saved — view it on tomorrow’s maze'
+      : rank
+        ? `You placed #${rank} — set a trap for tomorrow`
+        : 'Set a trap for tomorrow'
 }
 
-installTrapDialog(trapButtons, setTrapAccess)
+installTrapDialog(placeTrap, setTrapAccess)
 
 function setScreen(screen: keyof typeof screenParts) {
   if (screen !== 'result') {
@@ -169,7 +169,7 @@ function setScreen(screen: keyof typeof screenParts) {
   }
   retry.hidden = true
   setNotice('')
-  if (screen !== 'race' && screen !== 'home') showElementLegend(undefined)
+  if (screen !== 'home') showElementLegend(undefined)
 }
 
 function setNotice(message: string) {
@@ -356,7 +356,7 @@ function present(
   const guest = data.rankedStatus === 'guest'
   ranked.hidden = isSpent || isClosed
   rankedLabel.textContent = guest
-    ? 'Log in to build'
+    ? 'Log in to race'
     : data.rankedResult
       ? 'View ranked result'
       : 'Run ranked'
@@ -423,13 +423,6 @@ async function returnHome(options?: PresentOptions) {
   }
 }
 
-function setDirectionControls(disabled: boolean) {
-  for (const control of controls) {
-    control.disabled = disabled
-    if (disabled) control.classList.remove('pressed')
-  }
-}
-
 function setCue(text: string) {
   if (cue.dataset.phase === text) return
   cue.dataset.phase = text
@@ -492,7 +485,7 @@ async function startRace(mode: Mode) {
   ranked.disabled = practice.disabled = again.disabled = true
   try {
     const guest = !today.user
-    const {attemptId, maze, opponents, training} = today.user
+    const {attemptId, maze, opponents} = today.user
       ? await beginRun(mode)
       : {
           attemptId: crypto.randomUUID(),
@@ -500,7 +493,6 @@ async function startRace(mode: Mode) {
           opponents: guestBest
             ? [...today.community.ghosts, guestBest]
             : today.community.ghosts,
-          training: false,
         }
     if (mode === 'ranked') today = {...today, rankedStatus: 'spent'}
     const ghosts = opponents.map(ghost => ({
@@ -524,45 +516,21 @@ async function startRace(mode: Mode) {
       bonusMs: 0,
       effectAt: -1,
       queued: null,
-      passAt: -Infinity,
       bump: undefined,
     }
     gesture = undefined
     setScreen('race')
-    const kinds = maze.elements ? elementKinds(maze.date) : undefined
-    showElementLegend(kinds, training)
-    element('race-bonus').hidden = true
     hint.hidden = true
-    pass.hidden = true
+    steerHint.classList.remove('is-guided')
     pass.textContent = ''
-    setDirectionControls(true)
     leave.disabled = false
-    element('run-mode').textContent =
-      mode === 'ranked'
-        ? 'Ranked run'
-        : guest
-          ? 'Maze tour'
-          : training
-            ? 'Training maze'
-            : 'Practice run'
     timeWithUnit(timer, 0)
-    element('race-field-label').textContent = 'Ghost field'
-    element('race-field').textContent = ghosts.length
-      ? `${ghosts.length} ghosts ready`
-      : 'Solo run'
-    element('steer-hint').textContent = touch.matches
-      ? 'Swipe or tap arrows'
-      : 'Swipe or use arrow keys'
-    element('race-legend').textContent =
-      quirk?.help ?? 'Glide to the next junction.'
-    controls[1]?.setAttribute(
-      'aria-label',
-      quirk?.kind === 'mirror' ? 'Right arrow, moves left' : 'Move right',
-    )
-    controls[3]?.setAttribute(
-      'aria-label',
-      quirk?.kind === 'mirror' ? 'Left arrow, moves right' : 'Move left',
-    )
+    steerHint.textContent = [
+      touch.matches ? 'Swipe to move' : 'Use arrow keys or swipe',
+      quirk?.kind === 'mirror' ? 'Left and right reversed' : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
     setCue(countdown[0])
     showBoard(maze, quirk)
     raceFrame(race, 0)
@@ -598,8 +566,8 @@ function advanceCountdown(race: Race, now: number) {
   setCue('')
   element('race-status').textContent = 'Race started'
   race.startsAt = performance.now()
-  setDirectionControls(false)
   showHint(race.maze, true, race.quirk)
+  steerHint.classList.toggle('is-guided', !hint.hidden)
   sound.play('go')
   vibrate(9)
 }
@@ -616,6 +584,7 @@ function playMove(race: Race, direction: number, at: number) {
   }
 
   hint.hidden = true
+  steerHint.classList.remove('is-guided')
   if (!hasSteered) {
     hasSteered = true
     try {
@@ -649,14 +618,6 @@ function steer(input: number) {
   const at = Math.max(0, Math.floor(performance.now() - race.startsAt))
   if (at >= MAX_TIME_MS) return
 
-  for (const control of controls)
-    control.classList.toggle('pressed', control === controls[input])
-  clearTimeout(pressedTimer)
-  pressedTimer = setTimeout(
-    () => controls[input]?.classList.remove('pressed'),
-    130,
-  )
-
   flushQueued(race, at)
   if (race.runner.cell === race.maze.exit) return
   const direction = quirkDirection(input, race.quirk)
@@ -668,7 +629,6 @@ function steer(input: number) {
 }
 
 function updatePass(race: Race, time: number) {
-  if (time - race.passAt >= 1400) pass.hidden = true
   const {maze, distances} = race
   const player = distanceAt(race.segments, time, distances, maze.start)
   for (const [index, ghost] of race.ghosts.entries()) {
@@ -678,12 +638,9 @@ function updatePass(race: Race, time: number) {
     if (lead > 0.25) ghost.wasAhead = true
     if (lead >= -0.25 || !ghost.wasAhead) continue
     ghost.passed = true
-    if (time - race.passAt < 850) continue
+    if (race.burst && time - race.burst.at < 850) continue
     const color = ghostColor(ghost, index)
-    race.passAt = time
     race.burst = {at: time, color}
-    pass.hidden = false
-    pass.style.setProperty('--ghost', color)
     pass.textContent = `Passed ${ghost.personal ? 'your PB' : ghostName(ghost)}!`
     sound.play('pass')
     vibrate(16)
@@ -714,9 +671,6 @@ function playElementEffects(race: Race, time: number) {
       sound.play(effect)
       if (effect === 'orb') {
         race.bonusMs += ORB_BONUS_MS
-        const bonus = element('race-bonus')
-        bonus.textContent = `−${timeText(race.bonusMs)}s orbs`
-        bonus.hidden = false
         element('race-status').textContent = 'Time orb collected'
       } else if (effect === 'key') {
         element('race-status').textContent = 'Key collected, gate open'
@@ -753,20 +707,11 @@ function tick(now: number) {
   const text = timer.firstChild
   if (text && text.textContent !== label) text.textContent = label
 
-  const finished = race.ghosts.filter(ghost => time >= ghost.elapsedMs).length
-  const field = !race.ghosts.length
-    ? 'Solo run'
-    : finished
-      ? `${finished}/${race.ghosts.length} finished`
-      : `${race.ghosts.length} ghosts racing`
-  if (element('race-field').textContent !== field)
-    element('race-field').textContent = field
   updatePass(race, time)
   raceFrame(race, time)
 
   if (atExit && lastEnd <= MAX_TIME_MS && elapsed >= lastEnd) {
     race.finishedAt = now
-    setDirectionControls(true)
     if (!reducedMotion.matches) race.animation = requestAnimationFrame(tick)
     void saveRace(race, true)
   } else if (elapsed >= MAX_TIME_MS) {
@@ -807,8 +752,6 @@ async function saveRace(completed: Race, fresh = false) {
   retry.hidden = true
   setNotice('')
   leave.disabled = true
-  element('race-field-label').textContent = 'Finish'
-  element('race-field').textContent = 'Maze cleared'
   element('race-status').textContent = 'Maze cleared'
   if (fresh) {
     sound.play('finish')
@@ -880,7 +823,6 @@ function showResult(
   const guest = !today.user
   const training = result.training === true
   const nextPracticeIsTraining = today.date >= utcDate()
-  const ghostLine = ghostResultLine(result)
   shownResult = result
   setScreen('result')
   element('result-mode').textContent = isRanked
@@ -890,7 +832,6 @@ function showResult(
       : 'Practice'
   const finish = element('finish-time')
   timeWithUnit(finish, result.timeMs)
-  finish.classList.toggle('long', result.timeMs >= 100000)
   element('best-note').textContent = result.personalBest
     ? isRanked || guest
       ? '✦ Personal best'
@@ -898,8 +839,7 @@ function showResult(
     : training
       ? 'Training maze'
       : maze.name
-  element('rank-label').textContent =
-    isRanked || guest ? 'Community rank' : 'Practice pace'
+  element('rank-label').textContent = isRanked || guest ? 'Rank' : 'Pace'
   withSmall(
     element('result-rank'),
     result.rank ? `#${result.rank}` : '—',
@@ -918,20 +858,10 @@ function showResult(
   const trap = element('result-trap')
   trap.textContent = trapCostLine(result)
   trap.hidden = !trap.textContent
-  element('ghost-count').textContent = ghostLine
-  const beaten = result.beaten.map(ghost => ({
-    ...ghost,
-    self: ghost.self ?? ghost.name === today.user?.name,
-  }))
-  ghostList(element('beaten-names'), beaten)
-  element('beaten-names').hidden = !beaten.length
-  element('ghost-meter').replaceChildren(
-    ...Array.from({length: result.raced}, (_, index) => {
-      const ghost = result.beaten[index]
-      const pip = ghostIcon(ghost ? ghostColor(ghost, index) : undefined)
-      pip.classList.toggle('beaten', Boolean(ghost))
-      return pip
-    }),
+  withSmall(
+    element('ghost-count'),
+    String(result.beaten.length),
+    result.raced ? `of ${result.raced}` : '',
   )
 
   again.textContent = guest
@@ -947,26 +877,36 @@ function showResult(
   share.disabled = false
   shareLabel.textContent = guest ? 'Copy for comments' : 'Post to comments'
   shareIcon.textContent = '↗'
-  element('share-status').textContent = guest
-    ? 'Copy a spoiler-free score for the daily thread.'
-    : 'Posts a spoiler-free score from your Reddit account.'
+  element('share-status').textContent = ''
   manualShare.hidden = true
   replayButton.hidden = !log
+  replayButton.textContent = 'Replay'
+  replayButton.setAttribute('aria-expanded', 'false')
+  replayPanel.hidden = true
   cancelAnimationFrame(replayFrame)
   replayBoard?.disconnect()
-  if (log) {
-    finishReplay = replayRun(maze, log)
-    replayBoard = createBoard(
-      element('finish-replay', HTMLCanvasElement),
-      maze,
-      {preview: true, crop: false},
-    )
-    replayBoard.draw({
-      time: finishReplay.elapsedMs,
-      segments: finishReplay.segments,
-      ghosts: [],
-    })
-    if (fresh && !reducedMotion.matches) animateReplay()
+  replayBoard = undefined
+  finishReplay = log ? replayRun(maze, log) : undefined
+  replayButton.onclick = () => {
+    const open = replayPanel.hidden
+    replayPanel.hidden = !open
+    replayButton.textContent = open ? 'Hide replay' : 'Replay'
+    replayButton.setAttribute('aria-expanded', String(open))
+    if (open) {
+      replayBoard = createBoard(
+        element('finish-replay', HTMLCanvasElement),
+        maze,
+        {
+          preview: true,
+          crop: false,
+        },
+      )
+      animateReplay()
+    } else {
+      cancelAnimationFrame(replayFrame)
+      replayBoard?.disconnect()
+      replayBoard = undefined
+    }
   }
   nextMazeClock()
   if (focus) element('result-title').focus({preventScroll: true})
@@ -1033,12 +973,6 @@ async function shareScore(event: MouseEvent) {
   if (shownResult !== result || game.dataset.screen !== 'result') return
   shareFallback = true
   await copyShare(result)
-}
-
-for (const control of controls) {
-  control.addEventListener('click', () =>
-    steer(Number(control.dataset.direction)),
-  )
 }
 
 window.addEventListener('keydown', event => {
@@ -1125,7 +1059,6 @@ home.addEventListener(
     }),
 )
 share.addEventListener('click', event => void shareScore(event))
-replayButton.addEventListener('click', animateReplay)
 retry.addEventListener('click', () => {
   if (race?.finishedAt !== undefined) void saveRace(race)
   else void load()
